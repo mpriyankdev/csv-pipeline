@@ -1,0 +1,33 @@
+# Artifactory repositories for csv-pipeline (applied with PATCH /api/system/configuration).
+#   libs-release-local    LOCAL    releases built by CI on main (immutable)
+#   libs-snapshot-local   LOCAL    snapshots from feature branches
+#   maven-central-remote  REMOTE   caching proxy of Maven Central
+#   libs-virtual          VIRTUAL  one URL aggregating all three; Maven resolves from here
+localRepositories:
+  libs-release-local:
+    type: maven
+    handleReleases: true
+    handleSnapshots: false
+    repoLayout: maven-2-default
+  libs-snapshot-local:
+    type: maven
+    handleReleases: false
+    handleSnapshots: true
+    maxUniqueSnapshots: 10
+    repoLayout: maven-2-default
+remoteRepositories:
+  maven-central-remote:
+    type: maven
+    url: https://repo1.maven.org/maven2/
+    handleReleases: true
+    handleSnapshots: false
+    repoLayout: maven-2-default
+virtualRepositories:
+  libs-virtual:
+    type: maven
+    repositories:
+      - libs-release-local
+      - libs-snapshot-local
+      - maven-central-remote
+    defaultDeploymentRepo: libs-snapshot-local
+    repoLayout: maven-2-default

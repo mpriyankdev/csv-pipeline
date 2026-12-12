@@ -1,0 +1,30 @@
+# Build
+target/
+*.class
+.mvn/wrapper/maven-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.auto.tfvars
+
+# Secrets
+.env
+*.pem
+settings-local.xml
+
+# OS
+.DS_Store
+Thumbs.db

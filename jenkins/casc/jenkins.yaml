@@ -1,0 +1,44 @@
+# Jenkins Configuration-as-Code: the whole controller config lives in git.
+jenkins:
+  systemMessage: "Acme Bank csv-pipeline CI/CD (local)"
+  numExecutors: 2
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: ${JENKINS_ADMIN_PASSWORD}
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+tool:
+  jdk:
+    installations:
+      - name: jdk25
+        home: /opt/jdk-25
+  maven:
+    installations:
+      - name: maven3
+        home: /opt/maven
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - usernamePassword:
+              scope: GLOBAL
+              id: artifactory
+              description: Artifactory deployer
+              username: ${ARTIFACTORY_USER}
+              password: ${ARTIFACTORY_PASSWORD}
+          - usernamePassword:
+              scope: GLOBAL
+              id: floci-aws
+              description: Floci dummy AWS keys
+              username: test
+              password: test
+
+unclassified:
+  location:
+    url: http://localhost:8080/

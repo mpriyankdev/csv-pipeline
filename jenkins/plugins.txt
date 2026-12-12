@@ -1,0 +1,16 @@
+configuration-as-code
+workflow-aggregator
+pipeline-stage-view
+pipeline-utility-steps
+git
+github
+github-branch-source
+credentials-binding
+config-file-provider
+timestamper
+ws-cleanup
+junit
+coverage
+docker-workflow
+job-dsl
+matrix-auth

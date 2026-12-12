@@ -1,0 +1,14 @@
+# Architecture Decision Records
+
+An ADR records one significant decision: the context, the decision, and its consequences.
+They are immutable — if a decision changes, write a new ADR that supersedes the old one.
+
+| # | Title | Status |
+|---|---|---|
+| [0001](0001-event-flow-s3-sqs-lambda.md) | Event flow S3 → SQS → Lambda | Accepted |
+| [0002](0002-lambda-as-container-image.md) | Lambda packaged as a container image | Accepted |
+| [0003](0003-java25-spring-boot-4.md) | Java 25 + Spring Boot 4.2 + Spring Cloud Function | Accepted |
+| [0004](0004-bad-rows-skip-and-reject-file.md) | Invalid rows are skipped and written to a rejected file | Accepted |
+| [0005](0005-reporting-dynamodb-and-sns.md) | Reporting via DynamoDB job table + SNS event | Accepted |
+| [0006](0006-artifact-flow-jar-in-artifactory-image-in-ecr.md) | Jar in Artifactory, image built at deploy time into ECR | Accepted |
+| [0007](0007-opentofu-remote-state-on-floci.md) | OpenTofu remote state in S3 (on Floci locally) | Accepted |

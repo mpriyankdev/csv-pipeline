@@ -1,0 +1,105 @@
+# Local platform for the Acme Bank csv-pipeline:
+#   floci       - AWS emulator (S3, SQS, SNS, Lambda, ECR, DynamoDB, CloudWatch ...)
+#   artifactory - JFrog Artifactory OSS, Maven repository for build artifacts
+#   jenkins     - CI/CD controller (JCasC-configured, tools baked into the image)
+# All share the "devnet" network and reach each other by service name.
+#
+# Usage:  cp .env.example .env   (then edit passwords)
+#         docker compose up -d --build
+name: csv-pipeline
+
+services:
+  floci:
+    image: floci/floci:2.6.0-compat
+    container_name: floci
+    restart: unless-stopped
+    ports:
+      - "4566:4566"                                  # AWS APIs
+      - "4500:4500"                                  # Floci web console
+    environment:
+      FLOCI_STORAGE_MODE: wal                        # persist every change before responding
+      FLOCI_STORAGE_PERSISTENT_PATH: /app/data
+      FLOCI_HOSTNAME: floci                          # URLs Floci returns use "floci" (resolvable on devnet)
+      FLOCI_SERVICES_UI_PORT: "4500"
+      FLOCI_SERVICES_LAMBDA_DOCKER_NETWORK: devnet   # Lambda containers join devnet -> can call floci:4566
+      FLOCI_SERVICES_ECR_DOCKER_NETWORK: devnet
+      FLOCI_SERVICES_ECR_REGISTRY_BASE_PORT: "5100"  # pin ECR backing registry to localhost:5100
+      FLOCI_SERVICES_ECR_REGISTRY_MAX_PORT: "5100"
+    volumes:
+      - floci-data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock    # Floci starts Lambda/ECR containers on the host daemon
+    networks: [devnet]
+
+  # Artifactory 7.x no longer starts on embedded Derby: it requires PostgreSQL.
+  artifactory-db:
+    image: postgres:17-alpine
+    container_name: artifactory-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: artifactory
+      POSTGRES_USER: artifactory
+      POSTGRES_PASSWORD: ${ARTIFACTORY_DB_PASSWORD}
+    volumes:
+      - artifactory-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U artifactory -d artifactory"]
+      interval: 5s
+      retries: 20
+    networks: [devnet]
+
+  artifactory:
+    image: releases-docker.jfrog.io/jfrog/artifactory-oss:${ARTIFACTORY_VERSION:-7.161.26}
+    container_name: artifactory
+    restart: unless-stopped
+    ports:
+      - "8081:8081"                                  # Artifactory REST/Maven API
+      - "8082:8082"                                  # UI (JFrog Platform router)
+    environment:
+      JF_SHARED_NODE_ID: artifactory-local
+      EXTRA_JAVA_OPTIONS: "-Xms512m -Xmx2g"
+      JF_SHARED_DATABASE_TYPE: postgresql
+      JF_SHARED_DATABASE_DRIVER: org.postgresql.Driver
+      JF_SHARED_DATABASE_URL: jdbc:postgresql://artifactory-db:5432/artifactory
+      JF_SHARED_DATABASE_USERNAME: artifactory
+      JF_SHARED_DATABASE_PASSWORD: ${ARTIFACTORY_DB_PASSWORD}
+    depends_on:
+      artifactory-db: { condition: service_healthy }
+    volumes:
+      - artifactory-data:/var/opt/jfrog/artifactory
+    ulimits:
+      nproc: 65535
+      nofile: { soft: 32000, hard: 40000 }
+    networks: [devnet]
+
+  jenkins:
+    build: ../jenkins
+    image: acme/jenkins:local
+    container_name: jenkins
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    group_add:
+      - "0"                                          # docker.sock is root:root 0660 on Docker Desktop
+    environment:
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD}
+      ARTIFACTORY_USER: ${ARTIFACTORY_USER}
+      ARTIFACTORY_PASSWORD: ${ARTIFACTORY_PASSWORD}
+      AWS_ENDPOINT_URL: http://floci:4566            # every AWS CLI/SDK/tofu call inside Jenkins goes to Floci
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
+    volumes:
+      - jenkins-home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock    # docker build/push + Testcontainers
+    depends_on: [floci, artifactory]
+    networks: [devnet]
+
+networks:
+  devnet:
+    name: devnet
+
+volumes:
+  floci-data:
+  artifactory-data:
+  artifactory-db-data:
+  jenkins-home:
