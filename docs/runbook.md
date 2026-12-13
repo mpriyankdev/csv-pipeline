@@ -73,6 +73,23 @@ export AWS_ENDPOINT_URL=http://localhost:4566
 ```
 (PowerShell: `$env:AWS_ENDPOINT_URL="http://localhost:4566"` etc.)
 
+## Troubleshooting
+**Artifactory never comes up; its log shows `password authentication failed for user "artifactory"`.**
+`ARTIFACTORY_DB_PASSWORD` in `.env` was changed after the `artifactory-db-data` volume was created.
+Postgres applies `POSTGRES_PASSWORD` only when it first creates its data directory, so the old
+password is still in the database. Sync it without losing data, then restart Artifactory:
+```bash
+docker exec artifactory-db sh -c 'echo "ALTER USER artifactory PASSWORD :'"'"'pw'"'"';" | psql -q -U artifactory -d artifactory -v pw="$POSTGRES_PASSWORD"'
+docker restart artifactory
+```
+
+**Artifactory UI stays blank, although `api/system/ping` returns `OK`.**
+`frontend-service.log` repeats `First-time entitlement fetch failed: 12 UNIMPLEMENTED ... 404`.
+The OSS image has no JFConnect service, but `system.yaml` enables it by default, so the UI backend
+waits for entitlements forever. `docker-compose.yml` sets `JF_JFCONNECT_ENABLED=false` to prevent
+this; if it reappears, check that variable is still present and recreate the container
+(`docker compose up -d artifactory`).
+
 ## Reset everything
 ```bash
 cd platform && docker compose down -v     # -v deletes Floci, Artifactory and Jenkins data

@@ -62,6 +62,9 @@ services:
       JF_SHARED_DATABASE_URL: jdbc:postgresql://artifactory-db:5432/artifactory
       JF_SHARED_DATABASE_USERNAME: artifactory
       JF_SHARED_DATABASE_PASSWORD: ${ARTIFACTORY_DB_PASSWORD}
+      # The OSS image ships no JFConnect service, but system.yaml enables it by default:
+      # the UI backend then waits forever for entitlements and the web UI hangs (blank page).
+      JF_JFCONNECT_ENABLED: "false"
     depends_on:
       artifactory-db: { condition: service_healthy }
     volumes:

@@ -39,6 +39,10 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   repositories are created from `platform/artifactory/repositories.yml`; users only through the UI.
 - In Git Bash, set `MSYS_NO_PATHCONV=1` for commands with container paths (`-v /var/run/...`, `/app/...`).
 - Secrets live in `platform/.env` (git-ignored). Never commit them.
+- Changing `ARTIFACTORY_DB_PASSWORD` after the first start breaks Artifactory (Postgres keeps the old
+  password in its volume). Fix: `ALTER USER` (see runbook → Troubleshooting), not `down -v`.
+- Artifactory OSS has no JFConnect service; keep `JF_JFCONNECT_ENABLED=false` in docker-compose or
+  the web UI hangs on a blank page (the REST API still works, which makes it easy to miss).
 
 ## Status
 - [x] Phase 0: inception (requirements, ADRs)
