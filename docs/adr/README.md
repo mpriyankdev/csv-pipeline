@@ -14,3 +14,5 @@ They are immutable — if a decision changes, write a new ADR that supersedes th
 | [0007](0007-opentofu-remote-state-on-floci.md) | OpenTofu remote state in S3 (on Floci locally) | Accepted |
 | [0008](0008-lambda-packaging-and-image-tags.md) | Lambda packaging: thin jar + lib, pinned base image, unique image tags | Accepted |
 | [0009](0009-csv-parsing-validation-and-output-formats.md) | CSV parsing, validation rules and output formats | Accepted |
+| [0010](0010-job-lifecycle-and-idempotency.md) | Job lifecycle and idempotency (claim, lease, fencing, ETag conditions) | Accepted |
+| [0011](0011-streaming-multipart-upload.md) | Streaming outputs with S3 multipart upload | Accepted |

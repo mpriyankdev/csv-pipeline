@@ -61,8 +61,8 @@ Everything (users, tools `jdk25` + `maven3`, credentials `artifactory` + `floci-
 One command, from an empty Floci or as an update (about 2 minutes from empty):
 ```bash
 scripts/deploy-local.sh      # bootstrap (ECR) -> mvn clean verify -> image -> push -> tofu apply
-scripts/smoke-local.sh       # upload golden/mixed/input.csv, expect the golden .psv + .rejected.csv byte for byte
-                             # and an unchanged DLQ -> PASS
+scripts/smoke-local.sh       # golden file -> golden outputs, archive, job record, event; duplicate skipped;
+                             # broken file -> failed/ + .error.json; unchanged DLQ -> PASS (about 40 s)
 ```
 What the deploy script does, step by step:
 
@@ -97,26 +97,64 @@ scripts/deploy-local.sh
 Lambda timing: a cold start (image pull + Spring) takes 2–3 s; a warm invocation takes milliseconds. A
 failed message is retried only after the queue visibility timeout (6 × Lambda timeout = 6 min).
 
-## Phase 3 — What a file produces
-Rules and formats: `docs/requirements.md` and ADR 0009. Worked examples (input and exact outputs):
-`app/src/test/resources/golden/<case>/`.
+## Phase 3/4 — What a file produces
+Rules and formats: `docs/requirements.md`, ADR 0009 (conversion) and ADR 0010 (lifecycle). Worked examples
+(input and exact outputs): `app/src/test/resources/golden/<case>/`.
 
-| Input | Status (log line) | `processed/…/<name>.psv` | `rejected/…/<name>.rejected.csv` |
-|---|---|---|---|
-| All rows valid | `SUCCEEDED` | ✅ | – |
-| Some rows invalid | `PARTIALLY_SUCCEEDED` | ✅ valid rows | ✅ invalid rows + reasons |
-| Every row invalid | `FAILED reason="no valid rows"` | – | ✅ |
-| Empty file / header only | `FAILED reason="file is empty"` / `"no data rows"` | – | – |
-| Bad header, not UTF-8, unclosed quote | `FAILED reason="invalid header: …"` / `"not valid UTF-8 …"` / `"malformed CSV: …"` | – | – |
+| Input | Job status | outbound `processed/…/<name>.psv` | outbound `rejected/…/<name>.rejected.csv` | inbound copy |
+|---|---|---|---|---|
+| All rows valid | `SUCCEEDED` | ✅ | – | `archive/` |
+| Some rows invalid | `PARTIALLY_SUCCEEDED` | ✅ valid rows | ✅ invalid rows + reasons | `archive/` |
+| Every row invalid | `FAILED` "no valid rows" | – | ✅ | `failed/` + `.error.json` |
+| Empty / header only / bad header / not UTF-8 / unclosed quote | `FAILED` with the reason | – | – | `failed/` + `.error.json` |
+| Overwritten before or while being processed | `SUPERSEDED` | – (the newer upload produces them) | – | – |
+| Same bytes again (duplicate) | unchanged, no new event | – | – | removed from `incoming/` |
 
-A FAILED file is not retried and never reaches the DLQ: the reason is in the Lambda log. (Phase 4 adds
-`failed/<name>.error.json` and moves the source file.)
+- Copies are kept at `archive/<upload date>/<etag>/<path>/<name>.csv` and `failed/<upload date>/<etag>/<path>/<name>.csv`.
+  The source is deleted from `incoming/` at the end.
+- Every finished job has a DynamoDB item in `file-jobs` and one event on `file-processing-results`
+  (visible in the `results-audit` queue). The `outputs` map in both says exactly where everything went.
+- A FAILED file is a business outcome: it is never retried and never reaches the DLQ. Only *errors*
+  (for example S3 unavailable) are retried, 3 times, and then go to the DLQ.
 
 **"I uploaded a file and nothing appeared."**
 1. Is it under `incoming/` and does it end in `.csv`? Other keys never trigger the Lambda.
-2. `MSYS_NO_PATHCONV=1 aws logs tail /aws/lambda/csv-converter --since 10m | grep Converted` shows the status
-   and reason for every file.
-3. No `Converted` line at all: look at the queues and the Floci log (troubleshooting below).
+2. Look at its job (next section), or `MSYS_NO_PATHCONV=1 aws logs tail /aws/lambda/csv-converter --since 10m | grep -E 'Converted|Skipping'`.
+3. No job item and no log line: look at the queues, the DLQ and the Floci log (troubleshooting below).
+
+## Phase 4 — Operating the job lifecycle
+```bash
+# The job of a file: jobId = <bucket>/<key>#<etag without quotes>
+ETAG=$(aws s3api head-object --bucket local-acme-txn-inbound --key incoming/p1/x.csv --query ETag --output text | tr -d '"')
+aws dynamodb get-item --table-name file-jobs --consistent-read \
+  --key "{\"jobId\":{\"S\":\"local-acme-txn-inbound/incoming/p1/x.csv#$ETAG\"}}"
+# (once processed, incoming/ no longer has the file: take the ETag from the archive/ or failed/ key, or scan:)
+aws dynamodb scan --table-name file-jobs --filter-expression "objectKey = :k" \
+  --expression-attribute-values '{":k":{"S":"incoming/p1/x.csv"}}' --query 'Items[].[status.S,etag.S,finishedAt.S]'
+
+# Result events as downstream sees them (SNS envelope; the event JSON is in "Message")
+aws sqs receive-message --queue-url http://localhost:4566/000000000000/results-audit --max-number-of-messages 10
+
+scripts/large-file-local.sh 200   # NFR1 check: 200 MB through the deployed Lambda (about 20 s in total)
+```
+
+**Reprocess the same bytes** (for example after fixing a bug that wrongly FAILED a file; ADR 0010, option A).
+Identical bytes are skipped by design, so the job record has to go first:
+```bash
+JOB='local-acme-txn-inbound/incoming/p1/x.csv#<etag>'
+aws dynamodb delete-item --table-name file-jobs --key "{\"jobId\":{\"S\":\"$JOB\"}}"
+aws s3 cp s3://local-acme-txn-inbound/failed/<date>/<etag>/p1/x.csv s3://local-acme-txn-inbound/incoming/p1/x.csv
+```
+A *corrected* file needs none of this: different content means a new job, so just upload it.
+
+**Job stuck in `IN_PROGRESS`.** Look at `leaseUntil` (epoch milliseconds) and `attempt`.
+- Before `leaseUntil`, an invocation is working (or has just died). After it, the next delivery takes over as
+  `attempt+1`.
+- If the message reached the DLQ instead (3 *errors*), the Lambda log shows the exception.
+- Once the cause is fixed, redrive the DLQ message. The lifecycle continues from wherever it stopped.
+
+**Tests.** `./mvnw verify` runs unit tests (`*Test`) and integration tests (`*IT`) against a Floci
+container started by Testcontainers, so Docker must be running (about 35 s). `-DskipITs` skips the ITs.
 
 ## Floci ECR — pushing an image by hand
 Floci runs with `FLOCI_SERVICES_ECR_URI_STYLE=path`, so one address works for push, pull and the Lambda `ImageUri`:

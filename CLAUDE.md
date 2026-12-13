@@ -32,6 +32,12 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   has `line_number,reasons` first, duplicate ids tracked as 64-bit hashes (ADR 0009). Golden files in
   `app/src/test/resources/golden/` define the format; the smoke test compares against them.
 - Reporting: DynamoDB `file-jobs` table + SNS `file-processing-results` (ADR 0005).
+- Lifecycle (ADR 0010): claim (conditional put, lease = timeout + 30 s) -> convert -> conditional copy to
+  archive/ or failed/ -> commit outputs -> complete (fenced by attempt) -> notify -> conditional delete.
+  Every operation on the source is ETag-conditional. Reprocessing identical bytes = runbook procedure
+  (delete job item, copy back), never an upload flag. Outputs stream via multipart upload (ADR 0011).
+- Ports `JobStore` / `ObjectStore` / `ResultPublisher` in `pipeline`, adapters in `aws` (only package allowed
+  to use the AWS SDK, ArchUnit). Each port has a contract test run against the in-memory fake AND Floci.
 - CI publishes the jar to Artifactory; CD builds the image from that jar and pushes it to ECR (ADR 0006).
 - OpenTofu remote state in an S3 bucket on Floci with `use_lockfile` (ADR 0007).
 - Source code is hosted on GitHub.
@@ -51,6 +57,10 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - FastCSV 4.4 accepts unclosed quotes by default and its `allowExtraFields` is deprecated: keep the
   explicit `extraFieldStrategy(IGNORE)` / `allowUnclosedQuote(false)` settings.
 - Do not script Java edits through Python string literals: backslash escapes get mangled. Use the editor.
+- Libraries close the streams they write to (Jackson's AUTO_CLOSE_TARGET): `Upload.stream().close()` must
+  never abort an upload. A fake that differs from the real adapter hides bugs: extend the contract tests.
+- `mvn verify` needs Docker (Testcontainers starts Floci for `*IT`); `-DskipITs` without it.
+- Floci emits no Lambda REPORT lines: use `docker stats` on the `floci-aws-csv-converter-*` container.
 - Secrets live in `platform/.env` (git-ignored). Never commit them.
 - Changing `ARTIFACTORY_DB_PASSWORD` after the first start breaks Artifactory (Postgres keeps the old
   password in its volume). Fix: `ALTER USER` (see runbook → Troubleshooting), not `down -v`.
@@ -63,9 +73,10 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - [x] Phase 2: walking skeleton: `scripts/deploy-local.sh` + `scripts/smoke-local.sh` (pass-through copy)
 - [x] Phase 3: domain logic (TDD): `domain/` package (no Spring/AWS, ArchUnit-enforced, JaCoCo >= 90 %),
   `ConvertingFileProcessor` (outputs via /tmp for now)
-- [ ] Phase 4: AWS adapters: streaming multipart upload, archive/ + failed/ + error.json (FR7, FR9),
-  idempotency (FR8), DynamoDB/SNS, Testcontainers integration tests
-- [ ] Phases 5–10: see `README.md`
+- [x] Phase 4: job lifecycle (ADR 0010), streaming multipart (ADR 0011), DynamoDB/SNS/lifecycle infra,
+  contract tests (fake + Floci), crash-at-every-step tests, extended smoke test, 200 MB check
+- [ ] Phase 5: full infrastructure (modules, remote state ADR 0007, IAM review)
+- [ ] Phases 6–10: see `README.md`
 
 Platform setup (done 2026-12-13):
 - Artifactory user `jenkins-deployer` + permission `ci-deploy` exist and were verified (deploy 201,

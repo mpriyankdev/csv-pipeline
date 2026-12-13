@@ -48,7 +48,7 @@ See [docs/runbook.md](docs/runbook.md) for the step-by-step setup and [docs/adr]
 - [x] 1 — Platform + spike (Java 25 container Lambda on Floci)
 - [x] 2 — Walking skeleton (Spring Cloud Function Lambda deployed by tofu)
 - [x] 3 — Domain logic (TDD)
-- [ ] 4 — AWS adapters + Testcontainers integration tests
+- [x] 4 — AWS adapters + Testcontainers integration tests
 - [ ] 5 — Full infrastructure (modules, remote state, IAM, DLQ)
 - [ ] 6 — CI pipeline → Artifactory
 - [ ] 7 — CD pipeline → ECR + tofu + smoke test
