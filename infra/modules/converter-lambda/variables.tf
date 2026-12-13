@@ -58,3 +58,14 @@ variable "extra_environment" {
   type        = map(string)
   default     = {}
 }
+
+variable "max_concurrency" {
+  description = "Maximum concurrent invocations from the file-events queue (2-1000). Bounds load on DynamoDB/S3."
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.max_concurrency >= 2 && var.max_concurrency <= 1000
+    error_message = "SQS event source mappings accept a maximum_concurrency of 2 to 1000."
+  }
+}

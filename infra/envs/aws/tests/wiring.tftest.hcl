@@ -1,0 +1,95 @@
+# Wiring rules of the real-AWS environment (never applied; proves NFR7). Mocked provider.
+
+# Computed ARNs/URLs get realistic values: the provider validates ARNs where they are consumed.
+mock_provider "aws" {
+  mock_data "aws_ecr_repository" {
+    defaults = { repository_url = "123456789012.dkr.ecr.us-east-1.amazonaws.com/csv-converter" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/csv-converter-lambda" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/csv-converter" }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:us-east-1:123456789012:function:csv-converter" }
+  }
+  mock_resource "aws_sns_topic" {
+    defaults = { arn = "arn:aws:sns:us-east-1:123456789012:file-processing-results" }
+  }
+  mock_resource "aws_sqs_queue" {
+    defaults = { arn = "arn:aws:sqs:us-east-1:123456789012:file-events" }
+  }
+  mock_resource "aws_s3_bucket" {
+    defaults = { arn = "arn:aws:s3:::acme-txn-bucket" }
+  }
+}
+
+variables {
+  image_tag = "abc123def456-20261213000000"
+}
+
+run "aws_has_no_floci_settings_and_full_protection" {
+  command = apply
+
+  assert {
+    condition = (!contains(keys(module.converter_lambda.environment), "AWS_ENDPOINT_URL")
+    && !contains(keys(module.converter_lambda.environment), "S3_PATH_STYLE"))
+    error_message = "On real AWS the Lambda uses the standard endpoints."
+  }
+
+  assert {
+    condition     = module.job_reporting.deletion_protection && module.job_reporting.point_in_time_recovery
+    error_message = "Outside local the job table must be deletion-protected with point-in-time recovery."
+  }
+}
+
+run "timeouts_lease_and_retries_fit_together" {
+  command = apply
+
+  assert {
+    condition     = module.file_event_queue.visibility_timeout_seconds >= 6 * module.converter_lambda.timeout_seconds
+    error_message = "Queue visibility timeout must be at least 6x the Lambda timeout (AWS guidance)."
+  }
+
+  assert {
+    # A redelivered message must find the lease expired, so the retry can take over (ADR 0010).
+    condition     = module.converter_lambda.job_lease_seconds < module.file_event_queue.visibility_timeout_seconds
+    error_message = "The job lease must expire before the message becomes visible again."
+  }
+
+  assert {
+    condition     = module.converter_lambda.job_lease_seconds > module.converter_lambda.timeout_seconds
+    error_message = "The job lease must outlive the invocation holding it."
+  }
+
+  assert {
+    condition     = module.file_event_queue.max_receive_count == 3
+    error_message = "3 attempts, then DLQ (NFR3)."
+  }
+}
+
+run "the_relations_hold_for_a_longer_timeout_too" {
+  command = apply
+
+  variables {
+    lambda_timeout_seconds = 300
+  }
+
+  assert {
+    condition = (module.file_event_queue.visibility_timeout_seconds == 1800
+    && module.converter_lambda.job_lease_seconds == 330)
+    error_message = "Visibility timeout and lease are derived from the Lambda timeout, not hard-coded."
+  }
+}
+
+run "latest_is_never_a_valid_tag" {
+  command = plan
+
+  variables {
+    image_tag = "latest"
+  }
+
+  expect_failures = [var.image_tag]
+}
+

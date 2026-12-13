@@ -18,3 +18,9 @@ variable "deletion_protection" {
   type        = bool
   default     = true
 }
+
+variable "point_in_time_recovery" {
+  description = "Continuous backups of the job table (restore to any second of the last 35 days)."
+  type        = bool
+  default     = true
+}

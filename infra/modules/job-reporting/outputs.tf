@@ -13,3 +13,11 @@ output "topic_arn" {
 output "audit_queue_url" {
   value = aws_sqs_queue.audit.url
 }
+
+output "deletion_protection" {
+  value = aws_dynamodb_table.jobs.deletion_protection_enabled
+}
+
+output "point_in_time_recovery" {
+  value = one(aws_dynamodb_table.jobs.point_in_time_recovery[*].enabled)
+}

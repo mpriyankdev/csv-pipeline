@@ -17,3 +17,12 @@ output "role_arn" {
 output "job_lease_seconds" {
   value = local.job_lease_seconds
 }
+
+output "environment" {
+  description = "The function's environment variables (no secrets here by design)."
+  value       = aws_lambda_function.this.environment[0].variables
+}
+
+output "timeout_seconds" {
+  value = aws_lambda_function.this.timeout
+}

@@ -4,6 +4,17 @@
 resource "aws_sqs_queue" "dlq" {
   name                      = "${var.queue_name}-dlq"
   message_retention_seconds = 1209600 # 14 days (the maximum): time to investigate and replay
+  sqs_managed_sse_enabled   = true    # encryption at rest with an SQS-owned key (no KMS to manage)
+}
+
+# Only our work queue may dead-letter into this DLQ: it cannot silently become someone else's dumping ground.
+# (A separate resource: inline it would be a cycle, as the work queue's redrive policy references the DLQ.)
+resource "aws_sqs_queue_redrive_allow_policy" "dlq" {
+  queue_url = aws_sqs_queue.dlq.id
+  redrive_allow_policy = jsonencode({
+    redrivePermission = "byQueue"
+    sourceQueueArns   = [aws_sqs_queue.this.arn]
+  })
 }
 
 resource "aws_sqs_queue" "this" {
@@ -12,6 +23,7 @@ resource "aws_sqs_queue" "this" {
   # redelivered while still being processed.
   visibility_timeout_seconds = var.visibility_timeout_seconds
   message_retention_seconds  = 345600 # 4 days
+  sqs_managed_sse_enabled    = true
 
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.dlq.arn

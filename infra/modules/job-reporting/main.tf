@@ -11,10 +11,17 @@ resource "aws_dynamodb_table" "jobs" {
     type = "S"
   }
 
-  # Job records are the audit trail.
+  # Job records are the audit trail: protected from deletion, and restorable to any second of the last
+  # 35 days (point-in-time recovery). Encryption at rest is always on (AWS-owned key).
   deletion_protection_enabled = var.deletion_protection
+
+  point_in_time_recovery {
+    enabled = var.point_in_time_recovery
+  }
 }
 
+# Not encrypted at rest: SNS encryption requires KMS, deferred until there is a real account (ADR 0012).
+# The events carry file names and counts, no transaction data.
 resource "aws_sns_topic" "results" {
   name = var.topic_name
 }
@@ -23,6 +30,7 @@ resource "aws_sns_topic" "results" {
 resource "aws_sqs_queue" "audit" {
   name                      = var.audit_queue_name
   message_retention_seconds = 1209600
+  sqs_managed_sse_enabled   = true
 }
 
 resource "aws_sqs_queue_policy" "audit" {

@@ -108,4 +108,11 @@ resource "aws_lambda_event_source_mapping" "this" {
   function_name           = aws_lambda_function.this.arn
   batch_size              = 1                           # one file per invocation (ADR 0001)
   function_response_types = ["ReportBatchItemFailures"] # retry only failed messages
+
+  # Caps parallel invocations at the poller instead of reserved concurrency: excess messages simply wait in
+  # the queue. Reserved concurrency would THROTTLE, and for SQS a throttled invocation still counts as a
+  # receive, so a burst of uploads could push healthy files into the DLQ (ADR 0012).
+  scaling_config {
+    maximum_concurrency = var.max_concurrency
+  }
 }
