@@ -1,5 +1,6 @@
 package com.acmebank.csvconverter.aws;
 
+import com.acmebank.csvconverter.pipeline.ObjectStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.core.exception.SdkException;
@@ -24,7 +25,7 @@ import java.util.List;
  *
  * <p>Outputs smaller than one part are sent with a single PutObject (no multipart overhead). Not thread-safe.
  */
-public final class S3MultipartOutputStream extends OutputStream {
+public final class S3MultipartOutputStream extends OutputStream implements ObjectStore.Upload {
 
     private static final Logger log = LoggerFactory.getLogger(S3MultipartOutputStream.class);
 
@@ -91,11 +92,18 @@ public final class S3MultipartOutputStream extends OutputStream {
     public void flush() {
     }
 
+    /** This stream is its own upload handle. */
+    @Override
+    public OutputStream stream() {
+        return this;
+    }
+
     /**
      * Makes the object visible.
      *
      * @return the object size in bytes
      */
+    @Override
     public long commit() throws IOException {
         ensureOpen();
         try {
@@ -118,6 +126,7 @@ public final class S3MultipartOutputStream extends OutputStream {
     }
 
     /** Discards everything written so far. Safe to call more than once; never throws. */
+    @Override
     public void abort() {
         if (state != State.OPEN) {
             return;

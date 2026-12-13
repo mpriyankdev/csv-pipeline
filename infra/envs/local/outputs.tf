@@ -21,3 +21,15 @@ output "function_name" {
 output "image_uri" {
   value = aws_lambda_function.app.image_uri
 }
+
+output "jobs_table" {
+  value = aws_dynamodb_table.file_jobs.name
+}
+
+output "results_topic_arn" {
+  value = aws_sns_topic.results.arn
+}
+
+output "results_audit_queue_url" {
+  value = aws_sqs_queue.results_audit.url
+}
