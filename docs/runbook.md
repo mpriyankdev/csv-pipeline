@@ -61,7 +61,8 @@ Everything (users, tools `jdk25` + `maven3`, credentials `artifactory` + `floci-
 One command, from an empty Floci or as an update (about 2 minutes from empty):
 ```bash
 scripts/deploy-local.sh      # bootstrap (ECR) -> mvn clean verify -> image -> push -> tofu apply
-scripts/smoke-local.sh       # upload a CSV, expect processed/...psv within 90 s and an unchanged DLQ -> PASS
+scripts/smoke-local.sh       # upload golden/mixed/input.csv, expect the golden .psv + .rejected.csv byte for byte
+                             # and an unchanged DLQ -> PASS
 ```
 What the deploy script does, step by step:
 
@@ -76,8 +77,10 @@ What the deploy script does, step by step:
 Try it by hand:
 ```bash
 aws s3 cp my.csv "s3://local-acme-txn-inbound/incoming/partner-a/2026-12-13/my.csv"
-aws s3 ls s3://local-acme-txn-outbound/processed/ --recursive        # ~1 s later: .../my.psv
+aws s3 ls s3://local-acme-txn-outbound/ --recursive                  # ~1 s later: processed/.../my.psv
+                                                                     # (+ rejected/.../my.rejected.csv if rows were invalid)
 MSYS_NO_PATHCONV=1 aws logs tail /aws/lambda/csv-converter           # Lambda logs (Git Bash needs the flag)
+# one line per file: "Converted s3://... status=PARTIALLY_SUCCEEDED rows=8 valid=3 rejected=5"
 ```
 
 Check for drift (expect `No changes`):
@@ -93,6 +96,27 @@ scripts/deploy-local.sh
 
 Lambda timing: a cold start (image pull + Spring) takes 2–3 s; a warm invocation takes milliseconds. A
 failed message is retried only after the queue visibility timeout (6 × Lambda timeout = 6 min).
+
+## Phase 3 — What a file produces
+Rules and formats: `docs/requirements.md` and ADR 0009. Worked examples (input and exact outputs):
+`app/src/test/resources/golden/<case>/`.
+
+| Input | Status (log line) | `processed/…/<name>.psv` | `rejected/…/<name>.rejected.csv` |
+|---|---|---|---|
+| All rows valid | `SUCCEEDED` | ✅ | – |
+| Some rows invalid | `PARTIALLY_SUCCEEDED` | ✅ valid rows | ✅ invalid rows + reasons |
+| Every row invalid | `FAILED reason="no valid rows"` | – | ✅ |
+| Empty file / header only | `FAILED reason="file is empty"` / `"no data rows"` | – | – |
+| Bad header, not UTF-8, unclosed quote | `FAILED reason="invalid header: …"` / `"not valid UTF-8 …"` / `"malformed CSV: …"` | – | – |
+
+A FAILED file is not retried and never reaches the DLQ: the reason is in the Lambda log. (Phase 4 adds
+`failed/<name>.error.json` and moves the source file.)
+
+**"I uploaded a file and nothing appeared."**
+1. Is it under `incoming/` and does it end in `.csv`? Other keys never trigger the Lambda.
+2. `MSYS_NO_PATHCONV=1 aws logs tail /aws/lambda/csv-converter --since 10m | grep Converted` shows the status
+   and reason for every file.
+3. No `Converted` line at all: look at the queues and the Floci log (troubleshooting below).
 
 ## Floci ECR — pushing an image by hand
 Floci runs with `FLOCI_SERVICES_ECR_URI_STYLE=path`, so one address works for push, pull and the Lambda `ImageUri`:

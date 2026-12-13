@@ -28,6 +28,9 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   build, never `latest`; webflux/Netty and apache5-client excluded (ADR 0008).
 - Java 25, Spring Boot 4.2.0, Spring Cloud 2026.0.0. Fall back to Java 21 only if something breaks (ADR 0003).
 - Invalid rows are skipped and written to `<name>.rejected.csv` with line number and reasons (ADR 0004).
+- CSV: FastCSV, strict UTF-8, header any order, no trimming, all-invalid/header-only = FAILED, rejected file
+  has `line_number,reasons` first, duplicate ids tracked as 64-bit hashes (ADR 0009). Golden files in
+  `app/src/test/resources/golden/` define the format; the smoke test compares against them.
 - Reporting: DynamoDB `file-jobs` table + SNS `file-processing-results` (ADR 0005).
 - CI publishes the jar to Artifactory; CD builds the image from that jar and pushes it to ECR (ADR 0006).
 - OpenTofu remote state in an S3 bucket on Floci with `use_lockfile` (ADR 0007).
@@ -45,6 +48,9 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - In Git Bash, set `MSYS_NO_PATHCONV=1` for commands with container paths (`-v /var/run/...`, `/app/...`,
   `/aws/lambda/...`), but NOT for host paths passed to Windows tools (`tofu -chdir=/c/...` then breaks).
 - Packaged builds need `mvn clean verify`: `copy-dependencies` never removes stale jars from `target/lib`.
+- FastCSV 4.4 accepts unclosed quotes by default and its `allowExtraFields` is deprecated: keep the
+  explicit `extraFieldStrategy(IGNORE)` / `allowUnclosedQuote(false)` settings.
+- Do not script Java edits through Python string literals: backslash escapes get mangled. Use the editor.
 - Secrets live in `platform/.env` (git-ignored). Never commit them.
 - Changing `ARTIFACTORY_DB_PASSWORD` after the first start breaks Artifactory (Postgres keeps the old
   password in its volume). Fix: `ALTER USER` (see runbook → Troubleshooting), not `down -v`.
@@ -55,8 +61,11 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - [x] Phase 0: inception (requirements, ADRs)
 - [x] Phase 1: platform + Java 25 container Lambda spike
 - [x] Phase 2: walking skeleton: `scripts/deploy-local.sh` + `scripts/smoke-local.sh` (pass-through copy)
-- [ ] Phase 3: domain logic (TDD): replace `PassThroughFileProcessor` with the real conversion
-- [ ] Phases 4–10: see `README.md`
+- [x] Phase 3: domain logic (TDD): `domain/` package (no Spring/AWS, ArchUnit-enforced, JaCoCo >= 90 %),
+  `ConvertingFileProcessor` (outputs via /tmp for now)
+- [ ] Phase 4: AWS adapters: streaming multipart upload, archive/ + failed/ + error.json (FR7, FR9),
+  idempotency (FR8), DynamoDB/SNS, Testcontainers integration tests
+- [ ] Phases 5–10: see `README.md`
 
 Platform setup (done 2026-12-13):
 - Artifactory user `jenkins-deployer` + permission `ci-deploy` exist and were verified (deploy 201,
