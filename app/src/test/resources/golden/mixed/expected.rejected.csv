@@ -1,0 +1,6 @@
+line_number,reasons,transaction_id,account_iban,booking_date,value_date,amount,currency,direction,counterparty_name,reference
+6,"account_iban: invalid IBAN checksum; value_date: must not be before booking_date; amount: must be greater than 0; currency: must be one of CHF, EUR, GBP, USD; direction: must be DEBIT or CREDIT",TX-0004-AB,DE89370400440532013001,2026-12-13,2026-12-12,0.00,JPY,credit,,
+7,transaction_id: duplicate in file,TX-0001-AB,DE89370400440532013000,2026-12-13,2026-12-13,1.00,EUR,DEBIT,,dup
+8,"expected 9 fields, found 7",TX-0005-AB,DE89370400440532013000,2026-12-13,2026-12-13,1.00,EUR,DEBIT
+9,"transaction_id: must match [A-Z0-9-]{8,36}; booking_date: must be a valid date (yyyy-MM-dd); amount: must be a plain decimal with at most 2 fraction digits; currency: leading/trailing whitespace",bad id,DE89370400440532013000,2026-02-30,2026-12-13,1.001, EUR,DEBIT,,
+10,amount: must be a plain decimal with at most 2 fraction digits,TX-0006-AB,DE89370400440532013000,2026-12-13,2026-12-13,"1,000.00",USD,DEBIT,"He said ""hi""",

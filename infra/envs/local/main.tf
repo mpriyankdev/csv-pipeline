@@ -152,10 +152,13 @@ resource "aws_iam_role_policy" "lambda" {
         Resource = "${aws_s3_bucket.inbound.arn}/incoming/*"
       },
       {
-        Sid      = "WriteProcessed"
-        Effect   = "Allow"
-        Action   = ["s3:PutObject"]
-        Resource = "${aws_s3_bucket.outbound.arn}/processed/*"
+        Sid    = "WriteOutputs"
+        Effect = "Allow"
+        Action = ["s3:PutObject"]
+        Resource = [
+          "${aws_s3_bucket.outbound.arn}/processed/*", # FR2 ledger files
+          "${aws_s3_bucket.outbound.arn}/rejected/*",  # FR4 rejected rows
+        ]
       }
     ]
   })

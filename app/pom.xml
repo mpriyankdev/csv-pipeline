@@ -22,6 +22,9 @@
     <aws-sdk.version>2.60.4</aws-sdk.version>
     <aws-lambda-java-core.version>1.4.1</aws-lambda-java-core.version>
     <aws-lambda-java-events.version>3.16.1</aws-lambda-java-events.version>
+    <fastcsv.version>4.4.1</fastcsv.version>
+    <archunit.version>1.5.1</archunit.version>
+    <jacoco.version>0.8.16</jacoco.version>
     <start-class>com.acmebank.csvconverter.CsvConverterApplication</start-class>
   </properties>
 
@@ -101,15 +104,64 @@
       <artifactId>url-connection-client</artifactId>
     </dependency>
 
+    <!-- RFC 4180 streaming CSV parser/writer, no dependencies (ADR 0009) -->
+    <dependency>
+      <groupId>de.siegmar</groupId>
+      <artifactId>fastcsv</artifactId>
+      <version>${fastcsv.version}</version>
+    </dependency>
+
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- Architecture rules as tests: the domain package must stay free of Spring and AWS -->
+    <dependency>
+      <groupId>com.tngtech.archunit</groupId>
+      <artifactId>archunit-junit5</artifactId>
+      <version>${archunit.version}</version>
       <scope>test</scope>
     </dependency>
   </dependencies>
 
   <build>
     <plugins>
+      <!-- Coverage: report for everything, gate (>= 90 % lines and branches) for the domain package -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>${jacoco.version}</version>
+        <executions>
+          <execution>
+            <id>prepare-agent</id>
+            <goals><goal>prepare-agent</goal></goals>
+          </execution>
+          <execution>
+            <id>report</id>
+            <phase>verify</phase>
+            <goals><goal>report</goal></goals>
+          </execution>
+          <execution>
+            <id>check-domain</id>
+            <phase>verify</phase>
+            <goals><goal>check</goal></goals>
+            <configuration>
+              <rules>
+                <rule>
+                  <element>PACKAGE</element>
+                  <includes><include>com.acmebank.csvconverter.domain*</include></includes>
+                  <limits>
+                    <limit><counter>LINE</counter><value>COVEREDRATIO</value><minimum>0.90</minimum></limit>
+                    <limit><counter>BRANCH</counter><value>COVEREDRATIO</value><minimum>0.90</minimum></limit>
+                  </limits>
+                </rule>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+
       <!-- Thin jar + lib/ (not a Spring Boot fat jar): the Lambda runtime puts /var/task/lib/*.jar on the
            classpath itself and never runs Spring Boot's nested-jar launcher. See ADR 0008. -->
       <plugin>

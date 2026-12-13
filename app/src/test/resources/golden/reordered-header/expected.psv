@@ -1,0 +1,2 @@
+transaction_id|account_iban|booking_date|value_date|amount|currency|direction|counterparty_name|reference
+TX-0009-ZZ|FR1420041010050500013M02606|2026-12-14|2026-12-15|12.34|USD|DEBIT|Zed & Co|INV-9

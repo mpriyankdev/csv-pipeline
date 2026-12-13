@@ -5,3 +5,6 @@ mvnw   text eol=lf
 *.cmd  text eol=crlf
 *.jar  binary
 *.zip  binary
+
+# Golden test files are compared byte for byte: never convert their line endings.
+app/src/test/resources/golden/** -text

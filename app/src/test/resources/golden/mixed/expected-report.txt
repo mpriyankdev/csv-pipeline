@@ -1,0 +1,1 @@
+PARTIALLY_SUCCEEDED read=8 valid=3 rejected=5
