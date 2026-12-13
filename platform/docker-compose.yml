@@ -95,6 +95,14 @@ services:
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
       AWS_REGION: us-east-1
+      # Testcontainers (the *IT tests) starts sibling containers on the host's Docker. Their mapped ports live on
+      # the host, not on the default-bridge gateway (172.17.0.1) Testcontainers guesses from inside a container.
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
+      # Caches that survive builds (they live in the jenkins-home volume): OpenTofu providers, Trivy databases.
+      TF_PLUGIN_CACHE_DIR: /var/jenkins_home/.cache/tofu-plugins
+      TRIVY_CACHE_DIR: /var/jenkins_home/.cache/trivy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"          # built into Docker Desktop; needed on a Linux Docker host
     volumes:
       - jenkins-home:/var/jenkins_home
       - /var/run/docker.sock:/var/run/docker.sock    # docker build/push + Testcontainers

@@ -22,6 +22,7 @@ resource "aws_dynamodb_table" "jobs" {
 
 # Not encrypted at rest: SNS encryption requires KMS, deferred until there is a real account (ADR 0012).
 # The events carry file names and counts, no transaction data.
+#trivy:ignore:AWS-0095:exp:2027-06-30
 resource "aws_sns_topic" "results" {
   name = var.topic_name
 }

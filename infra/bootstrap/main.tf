@@ -71,6 +71,8 @@ resource "aws_s3_bucket_versioning" "tfstate" {
 }
 
 # State can contain secrets (none today, but e.g. generated passwords later): encrypted, never public.
+# SSE-S3, not a customer-managed KMS key: KMS is deferred until there is a real account (ADR 0012, Phase 10).
+#trivy:ignore:AWS-0132:exp:2027-06-30
 resource "aws_s3_bucket_server_side_encryption_configuration" "tfstate" {
   bucket = aws_s3_bucket.tfstate.id
   rule {

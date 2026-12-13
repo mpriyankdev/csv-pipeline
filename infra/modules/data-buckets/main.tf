@@ -58,6 +58,7 @@ resource "aws_s3_bucket_public_access_block" "this" {
 }
 
 # SSE-S3. KMS (customer-managed keys, key policies) is deferred until there is a real account (ADR 0012).
+#trivy:ignore:AWS-0132:exp:2027-06-30
 resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
   for_each = local.buckets
   bucket   = each.value.id
