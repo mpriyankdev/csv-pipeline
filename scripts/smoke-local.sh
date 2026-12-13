@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Smoke test against the deployed stack on Floci. Uploads the "mixed" golden input (valid and invalid rows)
-# and expects the deployed Lambda to produce EXACTLY the golden ledger and rejected files, with an unchanged
-# DLQ. The same files drive the unit tests (app/src/test/resources/golden), so "correct" has one definition.
-# Exit code 0 = pass. Reused by the CD pipeline in Phase 7.
+# Smoke test against the deployed stack on Floci (Phase 4: the full job lifecycle, ADR 0010).
+#   1. the "mixed" golden input -> EXACTLY the golden ledger and rejected files, source archived and removed
+#      from incoming/, job record PARTIALLY_SUCCEEDED 8/3/5, one result event in results-audit
+#   2. the same bytes uploaded again -> skipped (FR8): no new attempt, no second event, removed from incoming/
+#   3. a file with a broken header -> failed/ copy + .error.json, job FAILED, FAILED event
+#   and the DLQ is unchanged. Only the AWS CLI and coreutils are used (it runs in Jenkins too, Phase 7).
+# Exit code 0 = pass.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,44 +17,112 @@ TIMEOUT="${TIMEOUT:-90}" # seconds; a cold start pulls the image and starts Spri
 GOLDEN="$ROOT/app/src/test/resources/golden/mixed"
 
 out() { tofu -chdir="$ROOT/infra/envs/local" output -raw "$1"; }
-IN="$(out inbound_bucket)"; OUT="$(out outbound_bucket)"; DLQ="$(out file_events_dlq_url)"
-DLQ="$AWS_ENDPOINT_URL/${DLQ#*://*/}"   # queue URLs use Floci's internal host name; reach it via localhost
+local_url() { echo "$AWS_ENDPOINT_URL/${1#*://*/}"; } # queue URLs use Floci's internal host name
+IN="$(out inbound_bucket)"; OUT="$(out outbound_bucket)"; TABLE="$(out jobs_table)"
+DLQ="$(local_url "$(out file_events_dlq_url)")"; AUDIT="$(local_url "$(out results_audit_queue_url)")"
 
 RUN="smoke-$(date -u +%Y%m%d%H%M%S)"
 SRC="incoming/smoke/$RUN/transactions.csv"
-LEDGER="processed/smoke/$RUN/transactions.psv"
-REJECTED="rejected/smoke/$RUN/transactions.rejected.csv"
+BAD="incoming/smoke/$RUN/broken.csv"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+
+fail() { echo "FAIL: $*"; exit 1; }
+ok() { echo "ok      $*"; }
 
 dlq_count() {
   aws sqs get-queue-attributes --queue-url "$DLQ" --attribute-names ApproximateNumberOfMessages \
     --query 'Attributes.ApproximateNumberOfMessages' --output text
 }
-wait_for() {
-  local key="$1" start; start=$(date +%s)
-  until aws s3api head-object --bucket "$OUT" --key "$key" >/dev/null 2>&1; do
-    (( $(date +%s) - start >= TIMEOUT )) && { echo "FAIL: s3://$OUT/$key not there after ${TIMEOUT}s"; exit 1; }
+put() { # <local file> <key> -> job id (<bucket>/<key>#<etag>)
+  local etag; etag="$(aws s3api put-object --bucket "$IN" --key "$2" --body "$1" --query ETag --output text)"
+  echo "$IN/$2#${etag//\"/}"
+}
+exists() { aws s3api head-object --bucket "$1" --key "$2" >/dev/null 2>&1; }
+job() { # <job id> <attribute> -> its value ("None" if absent)
+  aws dynamodb get-item --table-name "$TABLE" --consistent-read --key "{\"jobId\":{\"S\":\"$1\"}}" \
+    --query "Item.$2.*" --output text
+}
+wait_until_notified() { # <job id>: the job record is final and its event was published
+  local start; start=$(date +%s)
+  until [ "$(job "$1" notified)" = "True" ]; do
+    (( $(date +%s) - start >= TIMEOUT )) && fail "job $1 not finished after ${TIMEOUT}s (status: $(job "$1" status))"
     sleep 1
   done
 }
-same_as_golden() { # <s3 key> <golden file>
-  aws s3 cp "s3://$OUT/$1" "$WORK/actual" --quiet
-  if ! cmp -s "$WORK/actual" "$2"; then
-    echo "FAIL: s3://$OUT/$1 differs from $(basename "$2"):"; diff "$2" "$WORK/actual" || true; exit 1
-  fi
-  echo "ok      s3://$OUT/$1 == $(basename "$2")"
+expect_job() { # <job id> <attribute> <expected>
+  local actual; actual="$(job "$1" "$2")"
+  [ "$actual" = "$3" ] || fail "job $2 is '$actual', expected '$3'"
+}
+same_as_golden() { # <bucket> <key> <golden file>
+  aws s3 cp "s3://$1/$2" "$WORK/actual" --quiet
+  cmp -s "$WORK/actual" "$3" || { echo "FAIL: s3://$1/$2 differs from $(basename "$3"):"; diff "$3" "$WORK/actual"; exit 1; }
+  ok "s3://$1/$2 == $(basename "$3")"
+}
+find_key() { # <bucket> <prefix> <suffix> -> the single key under prefix ending in suffix
+  aws s3api list-objects-v2 --bucket "$1" --prefix "$2" --query "Contents[?ends_with(Key, '$3')].Key | [0]" --output text
+}
+take_event() { # <job id> -> status of this job's event in results-audit (consumed), or "" if none arrives
+  local pattern='\"jobId\":\"'"$1"'\"' msg handle body
+  for _ in $(seq 1 10); do
+    msg="$(aws sqs receive-message --queue-url "$AUDIT" --max-number-of-messages 1 --wait-time-seconds 1 \
+      --visibility-timeout 3 --query 'Messages[0].[ReceiptHandle,Body]' --output text)"
+    [ -z "$msg" ] || [ "$msg" = "None" ] && continue
+    handle="${msg%%$'\t'*}"; body="${msg#*$'\t'}"
+    if grep -qF "$pattern" <<<"$body"; then
+      aws sqs delete-message --queue-url "$AUDIT" --receipt-handle "$handle"
+      grep -o '"Value" *: *"[A-Z_]*"' <<<"$body" | head -1 | grep -o '[A-Z_]*"$' | tr -d '"'
+      return
+    fi # someone else's event: it becomes visible again after 3 s
+  done
 }
 
 DLQ_BEFORE="$(dlq_count)"
-echo "upload  s3://$IN/$SRC"
-start=$(date +%s)
-aws s3 cp "$GOLDEN/input.csv" "s3://$IN/$SRC" --quiet
 
-wait_for "$LEDGER"; wait_for "$REJECTED"
-echo "outputs after $(( $(date +%s) - start ))s"
-same_as_golden "$LEDGER" "$GOLDEN/expected.psv"
-same_as_golden "$REJECTED" "$GOLDEN/expected.rejected.csv"
+echo "--- 1. golden file: s3://$IN/$SRC"
+start=$(date +%s)
+JOB="$(put "$GOLDEN/input.csv" "$SRC")"
+wait_until_notified "$JOB"
+echo "job finished after $(( $(date +%s) - start ))s: $JOB"
+same_as_golden "$OUT" "processed/smoke/$RUN/transactions.psv" "$GOLDEN/expected.psv"
+same_as_golden "$OUT" "rejected/smoke/$RUN/transactions.rejected.csv" "$GOLDEN/expected.rejected.csv"
+ARCHIVED="$(find_key "$IN" archive/ "/smoke/$RUN/transactions.csv")"
+[ "$ARCHIVED" != "None" ] || fail "no archive copy of $SRC"
+same_as_golden "$IN" "$ARCHIVED" "$GOLDEN/input.csv"
+exists "$IN" "$SRC" && fail "$SRC is still in incoming/"
+ok "source removed from incoming/"
+expect_job "$JOB" status PARTIALLY_SUCCEEDED
+expect_job "$JOB" rowsRead 8; expect_job "$JOB" rowsValid 3; expect_job "$JOB" rowsRejected 5
+expect_job "$JOB" attempt 1
+ok "job record PARTIALLY_SUCCEEDED read=8 valid=3 rejected=5"
+[ "$(take_event "$JOB")" = "PARTIALLY_SUCCEEDED" ] || fail "no PARTIALLY_SUCCEEDED event for $JOB in results-audit"
+ok "result event in results-audit"
+
+echo "--- 2. same bytes again (duplicate, FR8)"
+[ "$(put "$GOLDEN/input.csv" "$SRC")" = "$JOB" ] || fail "identical upload got another job id"
+start=$(date +%s)
+while exists "$IN" "$SRC"; do
+  (( $(date +%s) - start >= TIMEOUT )) && fail "duplicate upload not handled after ${TIMEOUT}s"
+  sleep 1
+done
+expect_job "$JOB" attempt 1
+[ -z "$(take_event "$JOB")" ] || fail "a second event was published for the duplicate"
+ok "skipped: removed from incoming/, still attempt 1, no second event"
+
+echo "--- 3. broken header (FR7): s3://$IN/$BAD"
+printf 'transaction_id;amount\nTX-1;10.00\n' > "$WORK/broken.csv"
+BAD_JOB="$(put "$WORK/broken.csv" "$BAD")"
+wait_until_notified "$BAD_JOB"
+expect_job "$BAD_JOB" status FAILED
+FAILED_COPY="$(find_key "$IN" failed/ "/smoke/$RUN/broken.csv")"
+ERROR_FILE="$(find_key "$IN" failed/ "/smoke/$RUN/broken.error.json")"
+[ "$FAILED_COPY" != "None" ] && [ "$ERROR_FILE" != "None" ] || fail "failed/ copy or .error.json missing"
+aws s3 cp "s3://$IN/$ERROR_FILE" "$WORK/error.json" --quiet
+grep -q '"reason" *: *"invalid header' "$WORK/error.json" || { cat "$WORK/error.json"; fail "unexpected .error.json"; }
+exists "$IN" "$BAD" && fail "$BAD is still in incoming/"
+ok "failed/ copy + $(basename "$ERROR_FILE"): $(grep -o '"reason" *: *"[^"]*' "$WORK/error.json" | cut -c1-60)..."
+[ "$(take_event "$BAD_JOB")" = "FAILED" ] || fail "no FAILED event for $BAD_JOB"
+ok "FAILED event in results-audit"
 
 DLQ_AFTER="$(dlq_count)"
-[ "$DLQ_AFTER" = "$DLQ_BEFORE" ] || { echo "FAIL: DLQ grew from $DLQ_BEFORE to $DLQ_AFTER"; exit 1; }
+[ "$DLQ_AFTER" = "$DLQ_BEFORE" ] || fail "DLQ grew from $DLQ_BEFORE to $DLQ_AFTER"
 echo "PASS"

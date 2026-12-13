@@ -92,10 +92,29 @@ public final class S3MultipartOutputStream extends OutputStream implements Objec
     public void flush() {
     }
 
-    /** This stream is its own upload handle. */
+    /**
+     * The stream to hand to writers. Closing it does NOT abort: libraries close the streams they are given
+     * (Jackson, Writers), and that must not throw the data away. Only {@link #close()} on the upload aborts.
+     */
     @Override
     public OutputStream stream() {
-        return this;
+        S3MultipartOutputStream upload = this;
+        return new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                upload.write(b);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+                upload.write(b, off, len);
+            }
+
+            @Override
+            public void close() {
+                // deliberately not upload.close(): see above
+            }
+        };
     }
 
     /**

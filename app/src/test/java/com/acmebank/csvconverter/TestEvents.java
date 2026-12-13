@@ -12,15 +12,22 @@ public final class TestEvents {
              "Bucket":"local-acme-txn-inbound","RequestId":"1","HostId":"2"}
             """;
 
+    public static final String EVENT_TIME = "2026-12-13T10:00:00.123Z";
+
     private TestEvents() {
     }
 
     public static String s3Event(String eventName, String bucket, String key) {
+        return s3Event(eventName, bucket, key, "abc");
+    }
+
+    /** @param key URL-encoded, as S3 sends it */
+    public static String s3Event(String eventName, String bucket, String key, String etag) {
         return """
                 {"Records":[{"eventVersion":"2.1","eventSource":"aws:s3","awsRegion":"us-east-1",
-                  "eventName":"%s",
-                  "s3":{"bucket":{"name":"%s"},"object":{"key":"%s","size":42,"eTag":"abc"}}}]}
-                """.formatted(eventName, bucket, key);
+                  "eventTime":"%s","eventName":"%s",
+                  "s3":{"bucket":{"name":"%s"},"object":{"key":"%s","size":42,"eTag":"%s"}}}]}
+                """.formatted(EVENT_TIME, eventName, bucket, key, etag);
     }
 
     public static SQSEvent sqsEvent(SQSEvent.SQSMessage... messages) {

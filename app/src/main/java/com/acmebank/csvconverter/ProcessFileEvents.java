@@ -1,6 +1,7 @@
 package com.acmebank.csvconverter;
 
 import com.acmebank.csvconverter.pipeline.FileProcessor;
+import com.acmebank.csvconverter.pipeline.RetryLaterException;
 import com.acmebank.csvconverter.s3.S3EventParser;
 import com.amazonaws.services.lambda.runtime.events.SQSBatchResponse;
 import com.amazonaws.services.lambda.runtime.events.SQSEvent;
@@ -42,6 +43,9 @@ public class ProcessFileEvents implements Function<SQSEvent, SQSBatchResponse> {
                     log.info("Message {}: no new objects (e.g. s3:TestEvent), nothing to do", message.getMessageId());
                 }
                 objects.forEach(processor::process);
+            } catch (RetryLaterException e) {
+                log.info("Message {}: {}", message.getMessageId(), e.getMessage()); // expected, no stack trace
+                failures.add(new SQSBatchResponse.BatchItemFailure(message.getMessageId()));
             } catch (RuntimeException e) {
                 log.error("Message {} failed, will be retried", message.getMessageId(), e);
                 failures.add(new SQSBatchResponse.BatchItemFailure(message.getMessageId()));

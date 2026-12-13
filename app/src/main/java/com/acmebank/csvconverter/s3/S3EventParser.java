@@ -1,11 +1,14 @@
 package com.acmebank.csvconverter.s3;
 
+import com.acmebank.csvconverter.pipeline.IncomingFile;
+import com.acmebank.csvconverter.pipeline.JobId;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,6 +19,7 @@ import java.util.List;
  *   <li>{@code s3:TestEvent} (sent once when the notification is configured) yields no objects.</li>
  *   <li>Only {@code ObjectCreated:*} records are returned.</li>
  *   <li>Keys arrive URL-encoded ({@code my+file%282%29.csv}); they are decoded here.</li>
+ *   <li>The object's {@code eTag} and the record's {@code eventTime} are required: they identify the job.</li>
  * </ul>
  * Anything that is not an S3 notification is an error: the message is then retried and ends in the DLQ,
  * where someone can look at it.
@@ -29,7 +33,7 @@ public class S3EventParser {
         this.json = json;
     }
 
-    public List<S3ObjectRef> parse(String messageBody) {
+    public List<IncomingFile> parse(String messageBody) {
         JsonNode root = json.readTree(messageBody);
 
         if ("s3:TestEvent".equals(root.path("Event").asString(""))) {
@@ -41,15 +45,23 @@ public class S3EventParser {
             throw new IllegalArgumentException("Not an S3 event notification: no 'Records' array");
         }
 
-        List<S3ObjectRef> refs = new ArrayList<>();
+        List<IncomingFile> files = new ArrayList<>();
         for (JsonNode record : records) {
             if (!record.path("eventName").asString("").startsWith("ObjectCreated:")) {
                 continue;
             }
             String bucket = record.path("s3").path("bucket").path("name").asString("");
             String encodedKey = record.path("s3").path("object").path("key").asString("");
-            refs.add(new S3ObjectRef(bucket, URLDecoder.decode(encodedKey, StandardCharsets.UTF_8)));
+            String etag = record.path("s3").path("object").path("eTag").asString("");
+            String eventTime = record.path("eventTime").asString("");
+            if (etag.isBlank() || eventTime.isBlank()) {
+                // S3 always sends both for ObjectCreated: without them we cannot identify the job (FR8)
+                throw new IllegalArgumentException("S3 event record without eTag or eventTime");
+            }
+            files.add(new IncomingFile(
+                    new JobId(bucket, URLDecoder.decode(encodedKey, StandardCharsets.UTF_8), etag),
+                    Instant.parse(eventTime)));
         }
-        return refs;
+        return files;
     }
 }

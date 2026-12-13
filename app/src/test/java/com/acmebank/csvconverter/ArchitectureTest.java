@@ -25,6 +25,22 @@ class ArchitectureTest {
     }
 
     @Test
+    void onlyTheAwsAdaptersUseTheAwsSdk() {
+        noClasses().that().resideOutsideOfPackage("..aws..")
+                .should().dependOnClassesThat().resideInAPackage("software.amazon.awssdk..")
+                .because("the lifecycle talks to ports (JobStore, ObjectStore, ResultPublisher), so it can be "
+                        + "tested with fakes and the AWS details stay in one place (ADR 0010)")
+                .check(production);
+    }
+
+    @Test
+    void theLifecycleDoesNotDependOnTheAdapters() {
+        noClasses().that().resideInAPackage("..pipeline..")
+                .should().dependOnClassesThat().resideInAPackage("..aws..")
+                .check(production);
+    }
+
+    @Test
     void domainDoesNotKnowAboutTheLambdaWiring() {
         noClasses().that().resideInAPackage("..domain..")
                 .should().dependOnClassesThat().resideInAnyPackage("..pipeline..", "..s3..")
