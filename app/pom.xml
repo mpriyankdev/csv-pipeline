@@ -12,11 +12,14 @@
 
   <groupId>com.acmebank</groupId>
   <artifactId>csv-converter</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <!-- CI-friendly version (ADR 0013): CI builds with -Drevision=0.1.<commits on main>; locally it stays a SNAPSHOT -->
+  <version>${revision}</version>
   <name>csv-converter</name>
   <description>Acme Bank partner transaction CSV to pipe-delimited converter (AWS Lambda)</description>
 
   <properties>
+    <revision>0.1.0-SNAPSHOT</revision>
+    <git.sha>unknown</git.sha>                <!-- CI: -Dgit.sha=<commit>; ends up in the jar manifest -->
     <java.version>25</java.version>
     <spring-cloud.version>2026.0.0</spring-cloud.version>
     <aws-sdk.version>2.60.4</aws-sdk.version>
@@ -196,6 +199,19 @@
 
   <build>
     <plugins>
+      <!-- Traceability (NFR6): the jar names the commit it was built from (Implementation-Version comes from the
+           Spring Boot parent's default entries). -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifestEntries>
+              <SCM-Revision>${git.sha}</SCM-Revision>
+            </manifestEntries>
+          </archive>
+        </configuration>
+      </plugin>
       <!-- Unit tests (*Test) run in "test" via Surefire, without Docker.
            Integration tests (*IT) run in "integration-test" via Failsafe and need Docker (Floci container).
            Skip them with -DskipITs. -->
