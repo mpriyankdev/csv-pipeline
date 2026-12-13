@@ -1,0 +1,60 @@
+variable "function_name" {
+  type    = string
+  default = "csv-converter"
+}
+
+variable "image_uri" {
+  description = "Full image URI with an immutable, unique tag (ADR 0008)."
+  type        = string
+}
+
+variable "memory_mb" {
+  type    = number
+  default = 1024
+}
+
+variable "timeout_seconds" {
+  description = "Function timeout. The job lease is derived from it (timeout + 30 s, ADR 0010)."
+  type        = number
+  default     = 60
+}
+
+variable "log_retention_days" {
+  type    = number
+  default = 14
+}
+
+variable "event_queue_arn" {
+  description = "SQS queue the function consumes (file events)."
+  type        = string
+}
+
+variable "inbound_bucket_arn" {
+  type = string
+}
+
+variable "outbound_bucket_arn" {
+  type = string
+}
+
+variable "outbound_bucket_name" {
+  type = string
+}
+
+variable "jobs_table_name" {
+  type = string
+}
+
+variable "jobs_table_arn" {
+  type = string
+}
+
+variable "results_topic_arn" {
+  type = string
+}
+
+variable "extra_environment" {
+  description = "Additional environment variables, e.g. the Floci endpoint. Empty on real AWS."
+  type        = map(string)
+  default     = {}
+}

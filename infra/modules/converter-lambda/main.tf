@@ -1,0 +1,111 @@
+# The csv-converter Lambda (container image, ADR 0002/0008), its least-privilege role (NFR8), its log group
+# and the SQS event source mapping. Every permission is scoped to an ARN passed in by the caller.
+
+locals {
+  # A claim must outlive the invocation holding it, or a slow but healthy attempt could be taken over (ADR 0010)
+  job_lease_seconds = var.timeout_seconds + 30
+}
+
+# Created by us (not implicitly by Lambda) so retention is set and tofu destroy removes it.
+resource "aws_cloudwatch_log_group" "this" {
+  name              = "/aws/lambda/${var.function_name}"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_iam_role" "this" {
+  name = "${var.function_name}-lambda"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "lambda.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "this" {
+  name = "${var.function_name}-lambda"
+  role = aws_iam_role.this.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "Logs"
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "${aws_cloudwatch_log_group.this.arn}:*"
+      },
+      {
+        Sid      = "ConsumeFileEvents"
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]
+        Resource = var.event_queue_arn
+      },
+      {
+        # Read (and copy from) the source; delete it once archived (FR9). Deletes are ETag-conditional.
+        Sid      = "ConsumeIncoming"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:DeleteObject"]
+        Resource = "${var.inbound_bucket_arn}/incoming/*"
+      },
+      {
+        # s3:PutObject also covers CreateMultipartUpload, UploadPart and CompleteMultipartUpload.
+        Sid    = "WriteOutputs"
+        Effect = "Allow"
+        Action = ["s3:PutObject", "s3:AbortMultipartUpload"]
+        Resource = [
+          "${var.outbound_bucket_arn}/processed/*", # FR2 ledger files
+          "${var.outbound_bucket_arn}/rejected/*",  # FR4 rejected rows
+          "${var.inbound_bucket_arn}/archive/*",    # FR9 processed sources
+          "${var.inbound_bucket_arn}/failed/*",     # FR7 failed sources + .error.json
+        ]
+      },
+      {
+        # No Scan/Query/DeleteItem: the Lambda only ever touches one job by its key.
+        Sid      = "JobRecords"
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+        Resource = var.jobs_table_arn
+      },
+      {
+        Sid      = "PublishResults"
+        Effect   = "Allow"
+        Action   = ["sns:Publish"]
+        Resource = var.results_topic_arn
+      }
+    ]
+  })
+}
+
+resource "aws_lambda_function" "this" {
+  function_name = var.function_name
+  role          = aws_iam_role.this.arn
+  package_type  = "Image"
+  # A new tag per build (never :latest): a changed image_uri is what makes tofu update the function.
+  image_uri     = var.image_uri
+  architectures = ["x86_64"]
+  memory_size   = var.memory_mb
+  timeout       = var.timeout_seconds
+
+  environment {
+    variables = merge(
+      {
+        OUTBOUND_BUCKET   = var.outbound_bucket_name
+        JOBS_TABLE        = var.jobs_table_name
+        RESULTS_TOPIC_ARN = var.results_topic_arn
+        JOB_LEASE_SECONDS = tostring(local.job_lease_seconds)
+      },
+      var.extra_environment
+    )
+  }
+
+  depends_on = [aws_cloudwatch_log_group.this, aws_iam_role_policy.this]
+}
+
+resource "aws_lambda_event_source_mapping" "this" {
+  event_source_arn        = var.event_queue_arn
+  function_name           = aws_lambda_function.this.arn
+  batch_size              = 1                           # one file per invocation (ADR 0001)
+  function_response_types = ["ReportBatchItemFailures"] # retry only failed messages
+}

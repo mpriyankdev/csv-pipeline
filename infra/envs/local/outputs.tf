@@ -1,35 +1,37 @@
+# Read by scripts/smoke-local.sh, scripts/large-file-local.sh and (Phase 7) the CD pipeline: keep the names.
+
 output "inbound_bucket" {
-  value = aws_s3_bucket.inbound.bucket
+  value = module.data_buckets.inbound_bucket
 }
 
 output "outbound_bucket" {
-  value = aws_s3_bucket.outbound.bucket
+  value = module.data_buckets.outbound_bucket
 }
 
 output "file_events_queue_url" {
-  value = aws_sqs_queue.file_events.url
+  value = module.file_event_queue.queue_url
 }
 
 output "file_events_dlq_url" {
-  value = aws_sqs_queue.file_events_dlq.url
+  value = module.file_event_queue.dlq_url
 }
 
 output "function_name" {
-  value = aws_lambda_function.app.function_name
+  value = module.converter_lambda.function_name
 }
 
 output "image_uri" {
-  value = aws_lambda_function.app.image_uri
+  value = module.converter_lambda.image_uri
 }
 
 output "jobs_table" {
-  value = aws_dynamodb_table.file_jobs.name
+  value = module.job_reporting.table_name
 }
 
 output "results_topic_arn" {
-  value = aws_sns_topic.results.arn
+  value = module.job_reporting.topic_arn
 }
 
 output "results_audit_queue_url" {
-  value = aws_sqs_queue.results_audit.url
+  value = module.job_reporting.audit_queue_url
 }
