@@ -22,7 +22,7 @@ for tool in docker tofu aws git; do command -v "$tool" >/dev/null || fail "$tool
 curl -sf -m 5 "$AWS_ENDPOINT_URL/_floci/health" | grep -q '"UP"' \
   || fail "Floci is not healthy at $AWS_ENDPOINT_URL (cd platform && docker compose up -d)"
 
-step "Bootstrap stack (ECR repository)"
+step "Bootstrap stack (ECR repository, remote-state bucket)"
 tofu -chdir="$ROOT/infra/bootstrap" init -input=false >/dev/null
 tofu -chdir="$ROOT/infra/bootstrap" apply -input=false -auto-approve
 REPO_URL="$(tofu -chdir="$ROOT/infra/bootstrap" output -raw ecr_repository_url)"
@@ -54,6 +54,9 @@ docker push -q "$IMAGE" >/dev/null
 docker rmi -f "$IMAGE" >/dev/null
 
 step "Deploy (tofu apply infra/envs/local, image_tag=$TAG)"
+# State is remote (s3://local-acme-tfstate, ADR 0007). A local state file here would be stale or from before
+# the migration: stop rather than risk anyone applying against it.
+ls "$ROOT"/infra/envs/local/terraform.tfstate* >/dev/null 2>&1   && fail "local state file in infra/envs/local: state is remote now (see runbook: remote state)"
 tofu -chdir="$ROOT/infra/envs/local" init -input=false >/dev/null
 tofu -chdir="$ROOT/infra/envs/local" apply -input=false -auto-approve -var "image_tag=$TAG"
 
