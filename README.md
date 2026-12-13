@@ -21,6 +21,7 @@ S3 incoming/*.csv ─► SQS ─► Lambda (container, Java 25, Spring Cloud Fun
 | `platform/` | docker compose for Floci + Artifactory + Jenkins |
 | `docs/` | requirements, ADRs, runbook |
 | `spikes/` | risk-retiring experiments |
+| `scripts/` | `deploy-local.sh`, `smoke-local.sh` |
 
 ## Quick start
 ```bash
@@ -35,12 +36,17 @@ docker compose up -d --build
 | Artifactory | http://localhost:8082 |
 | Jenkins | http://localhost:8080 |
 
+Deploy the Lambda and check it works:
+```bash
+scripts/deploy-local.sh && scripts/smoke-local.sh
+```
+
 See [docs/runbook.md](docs/runbook.md) for the step-by-step setup and [docs/adr](docs/adr) for the *why*.
 
 ## Delivery phases
 - [x] 0 — Inception: requirements, ADRs
 - [x] 1 — Platform + spike (Java 25 container Lambda on Floci)
-- [ ] 2 — Walking skeleton (Spring Cloud Function Lambda deployed by tofu)
+- [x] 2 — Walking skeleton (Spring Cloud Function Lambda deployed by tofu)
 - [ ] 3 — Domain logic (TDD)
 - [ ] 4 — AWS adapters + Testcontainers integration tests
 - [ ] 5 — Full infrastructure (modules, remote state, IAM, DLQ)

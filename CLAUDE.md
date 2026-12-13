@@ -10,7 +10,9 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 
 ## How to work with the user
 - Act as a senior software architect. **Explain the why** behind each step; the user is here to learn.
-- Before each phase starts, explain its plan, then build it, verify it actually runs, and commit.
+- Before each phase starts, explain its plan, then build it and verify it actually runs.
+- **The user makes all commits and pushes.** Never run `git commit`/`git push`; at each commit point,
+  list the files, a suggested message and the checks done (no secrets: the repo is public).
 - Record significant decisions as a new ADR in `docs/adr/` and keep `docs/runbook.md` current.
 - Update the phase checklist in `README.md` and the **Status** section below at the end of each phase.
 
@@ -22,6 +24,8 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 ## Decisions already made (don't revisit them)
 - Flow: S3 `incoming/*.csv` → SQS (+ DLQ) → Lambda (ADR 0001).
 - The Lambda is a container image on `public.ecr.aws/lambda/java:25` (ADR 0002).
+- Packaging: thin jar + `lib/` zip, base image pinned by digest, unique tag `<git-sha>[-dirty]-<utc>` per
+  build, never `latest`; webflux/Netty and apache5-client excluded (ADR 0008).
 - Java 25, Spring Boot 4.2.0, Spring Cloud 2026.0.0. Fall back to Java 21 only if something breaks (ADR 0003).
 - Invalid rows are skipped and written to `<name>.rejected.csv` with line number and reasons (ADR 0004).
 - Reporting: DynamoDB `file-jobs` table + SNS `file-processing-results` (ADR 0005).
@@ -32,12 +36,15 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 ## Environment gotchas (learned the hard way)
 - AWS CLI/SDK against Floci: `AWS_ENDPOINT_URL=http://localhost:4566`, keys `test`/`test`, region `us-east-1`.
   Inside Docker containers (Jenkins, Lambda) the endpoint is `http://floci:4566` on network `devnet`.
-- Floci ECR: push to `localhost:5100/000000000000/us-east-1/<repo>:<tag>`. The Lambda `ImageUri` is
-  `000000000000.dkr.ecr.us-east-1.localhost:4566/<repo>:<tag>`.
+- Floci ECR runs with `FLOCI_SERVICES_ECR_URI_STYLE=path`: push, pull and Lambda `ImageUri` all use
+  `localhost:4566/000000000000/us-east-1/<repo>:<tag>`. The `*.dkr.ecr.*.localhost` form cannot be pulled
+  on Docker 29+ (treated as HTTPS). Floci prefers local images: delete local copies when testing pulls.
 - S3 notifications send an `s3:TestEvent`; the handler must ignore it.
 - Artifactory 7 requires PostgreSQL. The OSS edition has no REST API for repositories or users:
   repositories are created from `platform/artifactory/repositories.yml`; users only through the UI.
-- In Git Bash, set `MSYS_NO_PATHCONV=1` for commands with container paths (`-v /var/run/...`, `/app/...`).
+- In Git Bash, set `MSYS_NO_PATHCONV=1` for commands with container paths (`-v /var/run/...`, `/app/...`,
+  `/aws/lambda/...`), but NOT for host paths passed to Windows tools (`tofu -chdir=/c/...` then breaks).
+- Packaged builds need `mvn clean verify`: `copy-dependencies` never removes stale jars from `target/lib`.
 - Secrets live in `platform/.env` (git-ignored). Never commit them.
 - Changing `ARTIFACTORY_DB_PASSWORD` after the first start breaks Artifactory (Postgres keeps the old
   password in its volume). Fix: `ALTER USER` (see runbook → Troubleshooting), not `down -v`.
@@ -47,8 +54,9 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 ## Status
 - [x] Phase 0: inception (requirements, ADRs)
 - [x] Phase 1: platform + Java 25 container Lambda spike
-- [ ] Phase 2: walking skeleton (Spring Cloud Function Lambda, container image, deployed by tofu)
-- [ ] Phases 3–10: see `README.md`
+- [x] Phase 2: walking skeleton: `scripts/deploy-local.sh` + `scripts/smoke-local.sh` (pass-through copy)
+- [ ] Phase 3: domain logic (TDD): replace `PassThroughFileProcessor` with the real conversion
+- [ ] Phases 4–10: see `README.md`
 
 Platform setup (done 2026-12-13):
 - Artifactory user `jenkins-deployer` + permission `ci-deploy` exist and were verified (deploy 201,

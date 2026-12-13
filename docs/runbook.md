@@ -57,14 +57,53 @@ http://localhost:8080 — user `admin`, password `JENKINS_ADMIN_PASSWORD` from `
 Everything (users, tools `jdk25` + `maven3`, credentials `artifactory` + `floci-aws`) comes from
 `jenkins/casc/jenkins.yaml`; change it there and `docker compose up -d --build jenkins`.
 
-## Floci ECR — pushing an image
+## Phase 2 — Build, deploy and smoke-test the Lambda on Floci
+One command, from an empty Floci or as an update (about 2 minutes from empty):
 ```bash
-aws ecr create-repository --repository-name <repo>           # with AWS_ENDPOINT_URL=http://localhost:4566
-aws ecr get-login-password | docker login -u AWS --password-stdin localhost:5100
-docker tag <img> localhost:5100/000000000000/us-east-1/<repo>:<tag>
-docker push      localhost:5100/000000000000/us-east-1/<repo>:<tag>
-# Lambda ImageUri: 000000000000.dkr.ecr.us-east-1.localhost:4566/<repo>:<tag>
+scripts/deploy-local.sh      # bootstrap (ECR) -> mvn clean verify -> image -> push -> tofu apply
+scripts/smoke-local.sh       # upload a CSV, expect processed/...psv within 90 s and an unchanged DLQ -> PASS
 ```
+What the deploy script does, step by step:
+
+| Step | Command (inside the script) | Why |
+|---|---|---|
+| Bootstrap | `tofu -chdir=infra/bootstrap apply` | The ECR repository must exist before the image can be pushed |
+| Build | `cd app && ./mvnw clean verify` | `clean`: `copy-dependencies` never deletes stale jars from `target/lib` |
+| Image | `docker build app/` with tag `<git-sha>[-dirty]-<utc>` | A unique tag per build makes tofu update the function (ADR 0008) |
+| Push | `docker push localhost:4566/000000000000/us-east-1/csv-converter:<tag>` | Then the local copy is deleted, so Floci really pulls from ECR |
+| Deploy | `tofu -chdir=infra/envs/local apply -var image_tag=<tag>` | Creates or updates the buckets, queues, IAM, Lambda and mapping |
+
+Try it by hand:
+```bash
+aws s3 cp my.csv "s3://local-acme-txn-inbound/incoming/partner-a/2026-12-13/my.csv"
+aws s3 ls s3://local-acme-txn-outbound/processed/ --recursive        # ~1 s later: .../my.psv
+MSYS_NO_PATHCONV=1 aws logs tail /aws/lambda/csv-converter           # Lambda logs (Git Bash needs the flag)
+```
+
+Check for drift (expect `No changes`):
+```bash
+tofu -chdir=infra/envs/local plan -var image_tag=$(tofu -chdir=infra/envs/local output -raw image_uri | sed 's/.*://')
+```
+
+Tear down and rebuild:
+```bash
+tofu -chdir=infra/envs/local destroy -var image_tag=x && tofu -chdir=infra/bootstrap destroy
+scripts/deploy-local.sh
+```
+
+Lambda timing: a cold start (image pull + Spring) takes 2–3 s; a warm invocation takes milliseconds. A
+failed message is retried only after the queue visibility timeout (6 × Lambda timeout = 6 min).
+
+## Floci ECR — pushing an image by hand
+Floci runs with `FLOCI_SERVICES_ECR_URI_STYLE=path`, so one address works for push, pull and the Lambda `ImageUri`:
+```bash
+aws ecr get-login-password | docker login -u AWS --password-stdin localhost:4566
+docker tag <img> localhost:4566/000000000000/us-east-1/<repo>:<tag>
+docker push      localhost:4566/000000000000/us-east-1/<repo>:<tag>
+# Lambda ImageUri: localhost:4566/000000000000/us-east-1/<repo>:<tag>
+```
+Do **not** use the `000000000000.dkr.ecr.us-east-1.localhost:4566/...` form. Docker Engine 29+ treats
+`*.localhost` as HTTPS, so the pull fails with "server gave HTTP response to HTTPS client" (ADR 0002, correction).
 
 ## Handy AWS CLI setup for Floci
 ```bash
@@ -89,6 +128,15 @@ The OSS image has no JFConnect service, but `system.yaml` enables it by default,
 waits for entitlements forever. `docker-compose.yml` sets `JF_JFCONNECT_ENABLED=false` to prevent
 this; if it reappears, check that variable is still present and recreate the container
 (`docker compose up -d artifactory`).
+
+**Lambda never runs; the Floci log shows `failed to resolve reference ... http: server gave HTTP response to HTTPS client`.**
+The function's `ImageUri` uses the `*.localhost` form. Check that `FLOCI_SERVICES_ECR_URI_STYLE=path` is set
+on the `floci` service, recreate it (`docker compose up -d floci`), then run `scripts/deploy-local.sh` again.
+Look at the Floci log (`docker logs floci | grep -E 'ESM|Pulling|Launch'`) whenever messages stay "in flight".
+
+**Messages pile up and the output never appears, but nothing errors.** Floci may be running an *old* local
+image: with `prefer-local-images` it uses any local image with the exact `ImageUri` name. Always deploy
+with a new tag (the script does).
 
 ## Reset everything
 ```bash

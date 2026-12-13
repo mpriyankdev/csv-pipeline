@@ -21,3 +21,12 @@ Learnings fed into ADRs:
 - Lambda containers join Floci's Docker network, so `http://floci:4566` works from inside them.
 
 Reproduce: see the commands in the Phase 1 section of `docs/runbook.md`.
+
+> **Correction (2026-12-13, Phase 2): the ECR finding above was a false positive.**
+> Floci never pulled the spike image from ECR. A failed `docker push` had left an image named
+> `000000000000.dkr.ecr.us-east-1.localhost:4566/hello-lambda:spike` in the local Docker cache, and Floci
+> (`prefer-local-images`, on by default) ran that copy. A real pull of a `*.localhost` URI fails on
+> Docker Engine 29+, because Docker treats it as an HTTPS registry. The fix is
+> `FLOCI_SERVICES_ECR_URI_STYLE=path` (ADR 0002, correction).
+> Lesson: a spike must rule out caches. Remove local copies of what is under test, or start from a clean
+> state, before trusting a "pass". `scripts/deploy-local.sh` now deletes the local image after the push.
