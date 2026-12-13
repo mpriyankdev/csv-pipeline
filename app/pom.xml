@@ -116,6 +116,17 @@
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- Integration tests (*IT) against a real Floci container, the same emulator we deploy to -->
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
     <!-- Architecture rules as tests: the domain package must stay free of Spring and AWS -->
     <dependency>
       <groupId>com.tngtech.archunit</groupId>
@@ -127,6 +138,22 @@
 
   <build>
     <plugins>
+      <!-- Unit tests (*Test) run in "test" via Surefire, without Docker.
+           Integration tests (*IT) run in "integration-test" via Failsafe and need Docker (Floci container).
+           Skip them with -DskipITs. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <executions>
+          <execution>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+
       <!-- Coverage: report for everything, gate (>= 90 % lines and branches) for the domain package -->
       <plugin>
         <groupId>org.jacoco</groupId>
