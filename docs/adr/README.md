@@ -16,3 +16,4 @@ They are immutable — if a decision changes, write a new ADR that supersedes th
 | [0009](0009-csv-parsing-validation-and-output-formats.md) | CSV parsing, validation rules and output formats | Accepted |
 | [0010](0010-job-lifecycle-and-idempotency.md) | Job lifecycle and idempotency (claim, lease, fencing, ETag conditions) | Accepted |
 | [0011](0011-streaming-multipart-upload.md) | Streaming outputs with S3 multipart upload | Accepted |
+| [0012](0012-infrastructure-modules-and-security-baseline.md) | Infrastructure modules and security baseline (tofu tests) | Accepted |

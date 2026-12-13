@@ -156,6 +156,47 @@ A *corrected* file needs none of this: different content means a new job, so jus
 **Tests.** `./mvnw verify` runs unit tests (`*Test`) and integration tests (`*IT`) against a Floci
 container started by Testcontainers, so Docker must be running (about 35 s). `-DskipITs` skips the ITs.
 
+## Phase 5 — Infrastructure: remote state, modules, tests
+Layout (ADR 0012): `infra/bootstrap` (ECR repository, state bucket; local state), `infra/modules/*` (the
+resources), `infra/envs/local` (Floci wiring; remote state) and `infra/envs/aws` (real-AWS wiring, never applied).
+Every `tofu` command below needs the Floci variables from "Handy AWS CLI setup".
+
+**First time on a new machine or after `docker compose down -v`.** Run `scripts/deploy-local.sh`. It applies
+the bootstrap stack first, which (re)creates the state bucket. `tofu init` in an env then finds its state in
+`s3://local-acme-tfstate/envs/local/terraform.tfstate`. Never copy a `terraform.tfstate` around: the deploy
+script refuses to run if one appears in `infra/envs/local`.
+
+**Plan or apply by hand:**
+```bash
+cd infra/envs/local
+TAG=$(tofu output -raw image_uri | sed 's/.*://')   # keep the deployed image
+tofu plan -var image_tag=$TAG
+```
+
+**Tests: no Floci needed, seconds each.** Run them after every change in `infra/`:
+```bash
+for d in infra/modules/* infra/envs/aws infra/envs/local; do tofu -chdir=$d init -backend=false -input=false >/dev/null; tofu -chdir=$d test; done
+```
+They assert the security baseline and the IAM action list exactly. A new permission must change
+`modules/converter-lambda/tests/security.tftest.hcl` as well: that is the review step.
+
+**Adding a resource.** Put it in the module that owns its responsibility (ADR 0012 table), expose what others
+need as outputs, and extend that module's test. Moving or renaming an existing resource needs a `moved` block,
+and the plan must then say "has moved to", never "destroy" plus "create".
+
+**Restore an earlier state version** (after a bad apply, migration or manual edit):
+```bash
+aws s3api list-object-versions --bucket local-acme-tfstate --prefix envs/local/terraform.tfstate   --query 'Versions[].[VersionId,LastModified,Size]' --output text | tr -d '' | head
+aws s3api get-object --bucket local-acme-tfstate --key envs/local/terraform.tfstate --version-id <id> old.tfstate
+cd infra/envs/local && tofu state push -force ../../../old.tfstate   # then: tofu plan, and check it
+```
+
+**Destroy and rebuild the local environment** (about 2 + 2.5 minutes; bootstrap, ECR images and state bucket stay):
+```bash
+cd infra/envs/local && tofu destroy -var image_tag=$(tofu output -raw image_uri | sed 's/.*://')
+cd ../../.. && scripts/deploy-local.sh && scripts/smoke-local.sh
+```
+
 ## Floci ECR — pushing an image by hand
 Floci runs with `FLOCI_SERVICES_ECR_URI_STYLE=path`, so one address works for push, pull and the Lambda `ImageUri`:
 ```bash
@@ -173,6 +214,9 @@ export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-e
 export AWS_ENDPOINT_URL=http://localhost:4566
 ```
 (PowerShell: `$env:AWS_ENDPOINT_URL="http://localhost:4566"` etc.)
+
+The Windows `aws.exe` prints **CRLF** line endings. In Git Bash loops over `--output text`, strip them
+(`... | tr -d '' | while read ...`), or IDs arrive with a hidden `` and are rejected ("Invalid version id").
 
 ## Troubleshooting
 **Artifactory never comes up; its log shows `password authentication failed for user "artifactory"`.**
@@ -199,6 +243,19 @@ Look at the Floci log (`docker logs floci | grep -E 'ESM|Pulling|Launch'`) whene
 **Messages pile up and the output never appears, but nothing errors.** Floci may be running an *old* local
 image: with `prefer-local-images` it uses any local image with the exact `ImageUri` name. Always deploy
 with a new tag (the script does).
+
+**`tofu` fails with "Error acquiring the state lock".** Another `plan` or `apply` is running, or one was
+killed and left its lock. The message shows who holds it and when it was taken. Only if that run is really
+gone: `tofu force-unlock <Lock ID>` (or delete the `envs/local/terraform.tfstate.tflock` object).
+
+**`tofu init` fails with "No valid credential sources found".** The Floci variables are not set in this
+shell (see "Handy AWS CLI setup"). The S3 backend needs them even though Floci accepts any key.
+
+**`tofu init` fails because the bucket `local-acme-tfstate` does not exist.** Floci's data was reset. Run
+`scripts/deploy-local.sh`: the bootstrap recreates the bucket before `init` runs.
+
+**A tofu test fails with `"role" (...) is an invalid ARN`.** A mocked computed ARN is a random string.
+Give the resource type realistic defaults in the test's `mock_provider` block (`mock_resource ... { defaults = { arn = ... } }`).
 
 ## Reset everything
 ```bash

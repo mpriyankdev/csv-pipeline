@@ -39,7 +39,11 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - Ports `JobStore` / `ObjectStore` / `ResultPublisher` in `pipeline`, adapters in `aws` (only package allowed
   to use the AWS SDK, ArchUnit). Each port has a contract test run against the in-memory fake AND Floci.
 - CI publishes the jar to Artifactory; CD builds the image from that jar and pushes it to ECR (ADR 0006).
-- OpenTofu remote state in an S3 bucket on Floci with `use_lockfile` (ADR 0007).
+- OpenTofu remote state in an S3 bucket on Floci with `use_lockfile` (ADR 0007): `local-acme-tfstate`,
+  created by `infra/bootstrap` (local state); no endpoint in `backend.tf` (comes from `AWS_ENDPOINT_URL`).
+- Infra = 4 modules by responsibility (ADR 0012); `envs/local` holds everything Floci-specific, `envs/aws` is
+  never applied but validated/tested. Security baseline and the exact IAM action list are `tofu test`
+  assertions (mocked provider): a new permission changes the test. Renames/moves need `moved` blocks.
 - Source code is hosted on GitHub.
 
 ## Environment gotchas (learned the hard way)
@@ -61,6 +65,10 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   never abort an upload. A fake that differs from the real adapter hides bugs: extend the contract tests.
 - `mvn verify` needs Docker (Testcontainers starts Floci for `*IT`); `-DskipITs` without it.
 - Floci emits no Lambda REPORT lines: use `docker stats` on the `floci-aws-csv-converter-*` container.
+- Floci enforces neither IAM nor resource policies (bucket/queue policies): only `tofu test` checks them.
+- Windows `aws.exe` prints CRLF: in bash loops over `--output text`, pipe through `tr -d ''`.
+- `tofu test` mocks: give computed ARNs realistic `mock_resource` defaults, or the provider rejects them.
+- Every `tofu` command (also `init`, for the S3 backend) needs the Floci env vars (`test`/`test`, endpoint).
 - Secrets live in `platform/.env` (git-ignored). Never commit them.
 - Changing `ARTIFACTORY_DB_PASSWORD` after the first start breaks Artifactory (Postgres keeps the old
   password in its volume). Fix: `ALTER USER` (see runbook → Troubleshooting), not `down -v`.
@@ -75,8 +83,10 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   `ConvertingFileProcessor` (outputs via /tmp for now)
 - [x] Phase 4: job lifecycle (ADR 0010), streaming multipart (ADR 0011), DynamoDB/SNS/lifecycle infra,
   contract tests (fake + Floci), crash-at-every-step tests, extended smoke test, 200 MB check
-- [ ] Phase 5: full infrastructure (modules, remote state ADR 0007, IAM review)
-- [ ] Phases 6–10: see `README.md`
+- [x] Phase 5: remote state (ADR 0007, lock verified), 4 modules via `moved` (0/0/0 plan), security baseline +
+  17 `tofu test` runs (ADR 0012), `envs/aws`, destroy + rebuild from scratch verified
+- [ ] Phase 6: CI pipeline (Jenkins) -> Artifactory
+- [ ] Phases 7–10: see `README.md`
 
 Platform setup (done 2026-12-13):
 - Artifactory user `jenkins-deployer` + permission `ci-deploy` exist and were verified (deploy 201,
