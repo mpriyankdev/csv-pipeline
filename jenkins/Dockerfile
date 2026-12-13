@@ -37,6 +37,8 @@ USER jenkins
 # Plugins + Configuration-as-Code
 COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
-COPY casc/ /var/jenkins_home/casc/
-ENV CASC_JENKINS_CONFIG=/var/jenkins_home/casc \
+# Not under /var/jenkins_home: that is a named volume, which Docker fills from the image only when the volume
+# is first created. A copy there goes stale, and config changes would silently never arrive.
+COPY casc/ /usr/share/jenkins/casc/
+ENV CASC_JENKINS_CONFIG=/usr/share/jenkins/casc \
     JAVA_OPTS="-Djenkins.install.runSetupWizard=false"

@@ -42,3 +42,66 @@ credentials:
 unclassified:
   location:
     url: http://localhost:8080/
+  # Maven resolves everything through Artifactory (ADR 0013): one controlled, cached source of dependencies.
+  # The password is not in this file: Jenkins injects the "artifactory" credential into <server id="artifactory">.
+  globalConfigFiles:
+    configs:
+      - mavenSettings:
+          id: maven-settings-artifactory
+          name: Maven settings (Artifactory)
+          comment: Mirror of everything to libs-virtual; credentials injected at build time
+          isReplaceAll: true
+          serverCredentialMappings:
+            - serverId: artifactory
+              credentialsId: artifactory
+          content: |
+            <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+              <mirrors>
+                <mirror>
+                  <id>artifactory</id>
+                  <mirrorOf>*</mirrorOf>
+                  <url>http://artifactory:8081/artifactory/libs-virtual</url>
+                </mirror>
+              </mirrors>
+              <servers>
+                <server><id>artifactory</id></server>
+              </servers>
+            </settings>
+
+# The CI job is code too: recreating the container recreates it (no UI clicks).
+# Multibranch: every branch with a Jenkinsfile gets its own pipeline. Polling, not a webhook: GitHub cannot
+# reach localhost. Plain git source (not the GitHub one): no GitHub API calls, so no anonymous rate limit.
+jobs:
+  - script: >
+      multibranchPipelineJob('csv-pipeline') {
+        displayName('csv-pipeline CI')
+        description('Build, test and (on main) publish to Artifactory. Defined in jenkins/casc/jenkins.yaml.')
+        branchSources {
+          branchSource {
+            source {
+              git {
+                id('csv-pipeline-github')
+                remote('https://github.com/mpriyankdev/csv-pipeline.git')
+                traits {
+                  gitBranchDiscovery()
+                }
+              }
+            }
+          }
+        }
+        factory {
+          workflowBranchProjectFactory {
+            scriptPath('Jenkinsfile')
+          }
+        }
+        triggers {
+          periodicFolderTrigger {
+            interval('2m')
+          }
+        }
+        orphanedItemStrategy {
+          discardOldItems {
+            numToKeep(5)
+          }
+        }
+      }
