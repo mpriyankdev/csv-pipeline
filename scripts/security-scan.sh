@@ -6,7 +6,9 @@
 #           (archived by CI).
 # Exceptions are inline, on the resource, with a reason and an expiry: #trivy:ignore:<ID>:exp:YYYY-MM-DD (colon form;
 # the [exp:...] bracket form is silently treated as "never expires").
-# Locally (Trivy is in the Jenkins image): docker exec -w /var/jenkins_home/workspace/<job> jenkins scripts/security-scan.sh
+# Locally (Trivy is only in the Jenkins image; run ./mvnw clean verify first), see runbook -> Phase 6:
+#   MSYS_NO_PATHCONV=1 docker run --rm --entrypoint scripts/security-scan.sh -v "C:/dev/csv-pipeline:/src" -w /src \
+#     -e TRIVY_CACHE_DIR=/tmp/trivy acme/jenkins:local
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

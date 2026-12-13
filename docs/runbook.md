@@ -54,8 +54,10 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/login   # 200
 
 ### Jenkins
 http://localhost:8080 — user `admin`, password `JENKINS_ADMIN_PASSWORD` from `platform/.env`.
-Everything (users, tools `jdk25` + `maven3`, credentials `artifactory` + `floci-aws`) comes from
-`jenkins/casc/jenkins.yaml`; change it there and `docker compose up -d --build jenkins`.
+Everything comes from `jenkins/casc/jenkins.yaml`: users, tools `jdk25` and `maven3`, credentials
+`artifactory` and `floci-aws`, the managed Maven settings, and the `csv-pipeline` job. Change it there,
+then run `docker compose up -d --build jenkins`. The configuration is baked into the image at
+`/usr/share/jenkins/casc`; it no longer lives in the `jenkins-home` volume (ADR 0013).
 
 ## Phase 2 — Build, deploy and smoke-test the Lambda on Floci
 One command, from an empty Floci or as an update (about 2 minutes from empty):
@@ -198,6 +200,65 @@ cd infra/envs/local && tofu destroy -var image_tag=$(tofu output -raw image_uri 
 cd ../../.. && scripts/deploy-local.sh && scripts/smoke-local.sh
 ```
 
+## Phase 6 — CI pipeline (Jenkins → Artifactory)
+Design: ADR 0013. Job `csv-pipeline CI` (multibranch) at http://localhost:8080/job/csv-pipeline/.
+
+**Trigger a build.** Push to GitHub: Jenkins checks for new commits every 2 minutes and builds each changed branch.
+To build sooner, open the job and click **Scan Multibranch Pipeline Now**. Rebuilding the same commit is harmless.
+
+**Read a build.**
+- Build description: `<version> @ <commit>`.
+- Test results: the **Tests** tab (unit and integration tests).
+- Coverage: the **Coverage** tab.
+- Security reports: the build's artifacts, as `app/target/security/trivy-*.json`.
+
+The stage view shows which gate failed. In parallel stages, search the log for `Failed in branch`.
+
+**Run the gates before pushing** (same commands as CI):
+```bash
+cd app && ./mvnw verify                         # unit + integration tests (Docker must run)
+scripts/check-infra.sh                          # tofu fmt / validate / test
+```
+Trivy is only in the Jenkins image. Run that image once against your checkout. This takes about 3 minutes,
+mostly downloading the vulnerability databases, and it needs `app/target/lib` from a local `./mvnw clean verify`.
+(CI workspaces are wiped after every build, so there is nothing to scan there.)
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm --entrypoint scripts/security-scan.sh -v "C:/dev/csv-pipeline:/src" -w /src \
+  -e TRIVY_CACHE_DIR=/tmp/trivy acme/jenkins:local
+```
+
+**A Trivy finding fails the build.**
+- *Vulnerable dependency* (`dependencies`): upgrade it (a fixed version exists, or the gate would not fail).
+- *Misconfiguration* (`infrastructure`): fix it, or, if it is a deliberate decision recorded in an ADR, add an
+  exception directly above the resource:
+  ```hcl
+  # <why, which ADR>
+  #trivy:ignore:AWS-0095:exp:2027-06-30
+  resource "aws_sns_topic" "results" {
+  ```
+  Use the colon form `:exp:`. The bracket form `[exp:...]` is accepted but never expires.
+- *Secret* (`secrets`): remove it from the code and **rotate it**. It is already in the public git history.
+  To rewrite that history, see GitHub's guide on removing sensitive data.
+
+**Releases.** Only `main` publishes, after every gate is green:
+- Version `0.1.<commit count>` goes to `libs-release-local/com/acmebank/csv-converter/<version>/`.
+- Raise the `0.1` part with `RELEASE_LINE` in the `Jenkinsfile`.
+
+To trace a release back to its build:
+```bash
+curl -s -u "$ARTIFACTORY_USER:$ARTIFACTORY_PASSWORD" \
+  "http://localhost:8081/artifactory/api/storage/libs-release-local/com/acmebank/csv-converter/0.1.21/csv-converter-0.1.21-lambda.zip?properties"
+# -> git.sha, build.url, build.number. Checksum: same URL without ?properties (checksums.sha256), or <file>.sha256
+```
+
+**"already published from commit X, not Y".** `main` was rewritten (force-push, or a rebase of pushed
+commits), so a commit count now belongs to a different commit. Releases are immutable, so nothing is
+overwritten. Fix it in one of two ways:
+- restore the old history (preferred), or
+- add a commit, so `main` reaches a version number that is not yet taken.
+
+Never delete releases to make the build pass: CD and environments may already use them.
+
 ## Floci ECR — pushing an image by hand
 Floci runs with `FLOCI_SERVICES_ECR_URI_STYLE=path`, so one address works for push, pull and the Lambda `ImageUri`:
 ```bash
@@ -257,6 +318,22 @@ shell (see "Handy AWS CLI setup"). The S3 backend needs them even though Floci a
 
 **A tofu test fails with `"role" (...) is an invalid ARN`.** A mocked computed ARN is a random string.
 Give the resource type realistic defaults in the test's `mock_provider` block (`mock_resource ... { defaults = { arn = ... } }`).
+
+**A change to `jenkins/casc/jenkins.yaml` has no effect.** The image was not rebuilt (`up -d` alone keeps
+the old image): run `docker compose up -d --build jenkins`. Then check `docker logs jenkins` for
+`ConfigurationAsCode` errors: a bad key fails the configuration load.
+
+**Integration tests fail in Jenkins with `Can not connect to Ryuk at 172.17.0.1` or "connection refused".**
+`TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal` is missing from the `jenkins` service in
+`docker-compose.yml`. Recreate the container: `docker compose up -d jenkins`.
+
+**Builds fail resolving a new dependency, and the Artifactory log shows 429 from `repo.maven.apache.org`.**
+Maven Central rate-limits an IP that sends too many requests (it blocked this machine for 30 minutes once,
+when Trivy resolved POMs itself). Wait for the `Retry-After` period. Keep `--offline-scan` on Trivy's
+`fs`/`rootfs` scans.
+
+**The scan of a multibranch job finds a branch but builds nothing ("'Jenkinsfile' not found").** That branch
+has no `Jenkinsfile` at the repository root. This is expected for branches from before Phase 6.
 
 ## Reset everything
 ```bash

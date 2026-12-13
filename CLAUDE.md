@@ -44,6 +44,12 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - Infra = 4 modules by responsibility (ADR 0012); `envs/local` holds everything Floci-specific, `envs/aws` is
   never applied but validated/tested. Security baseline and the exact IAM action list are `tofu test`
   assertions (mocked provider): a new permission changes the test. Renames/moves need `moved` blocks.
+- CI (ADR 0013): multibranch job defined by Job DSL in JCasC, polls GitHub every 2 min (git source, no
+  webhook). Maven only through Artifactory `libs-virtual`. Gates: unit+JaCoCo, ITs, `scripts/check-infra.sh`,
+  `scripts/security-scan.sh` (Trivy); CI calls scripts a developer can run too. Version `0.1.<commit count>`
+  via `-Drevision` (POM default `0.1.0-SNAPSHOT`); only `main` publishes, with `scripts/publish-artifact.sh`
+  (one PUT, SHA-256 header, `git.sha`/`build.url` properties). Same commit -> "already published";
+  different commit -> fail. Never delete releases.
 - Source code is hosted on GitHub.
 
 ## Environment gotchas (learned the hard way)
@@ -75,6 +81,18 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   password in its volume). Fix: `ALTER USER` (see runbook → Troubleshooting), not `down -v`.
 - Artifactory OSS has no JFConnect service; keep `JF_JFCONNECT_ENABLED=false` in docker-compose or
   the web UI hangs on a blank page (the REST API still works, which makes it easy to miss).
+- Never COPY config into a path under a named volume (`/var/jenkins_home`): Docker fills a volume from the
+  image only once, so later changes silently never arrive. JCasC lives in `/usr/share/jenkins/casc`.
+- Testcontainers inside Jenkins needs `TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal` (set in compose);
+  otherwise it guesses `172.17.0.1` and cannot reach its own containers.
+- Trivy: scan built jars with `rootfs` (`fs` sees no jars); always `--offline-scan` on fs/rootfs (otherwise it
+  resolves POMs from Maven Central -> HTTP 429, IP blocked 30 min); secret scanning skips *.md, tests and
+  examples unless `trivy-secret.yaml` is used; inline ignore expiry is `#trivy:ignore:ID:exp:YYYY-MM-DD`
+  (the `[exp:...]` form never expires).
+- Builds are not byte-reproducible (jar timestamps): compare commits, not hashes, across rebuilds.
+- Test pipeline changes before the user pushes: a throwaway multibranch job on a scratch clone served by a
+  temporary `git daemon` container on `devnet`. On `main` it really publishes, so use another release line
+  (`0.0`) or the user's next version gets taken.
 
 ## Status
 - [x] Phase 0: inception (requirements, ADRs)
@@ -86,11 +104,14 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   contract tests (fake + Floci), crash-at-every-step tests, extended smoke test, 200 MB check
 - [x] Phase 5: remote state (ADR 0007, lock verified), 4 modules via `moved` (0/0/0 plan), security baseline +
   17 `tofu test` runs (ADR 0012), `envs/aws`, destroy + rebuild from scratch verified
-- [ ] Phase 6: CI pipeline (Jenkins) -> Artifactory
-- [ ] Phases 7–10: see `README.md`
+- [x] Phase 6: CI (ADR 0013): job as code, Maven via Artifactory, parallel gates (ITs in Jenkins, tofu checks,
+  Trivy), each gate mutation-checked; `main` published `0.1.21` from GitHub end to end (build #3)
+- [ ] Phase 7: CD pipeline -> ECR + tofu + smoke test
+- [ ] Phases 8–10: see `README.md`
 
 Platform setup (done 2026-12-13):
 - Artifactory user `jenkins-deployer` + permission `ci-deploy` exist and were verified (deploy 201,
-  delete 403 by design). Leftover test files under `_permission-check/` in the libs-* repos.
+  delete 403 by design). Leftover test files under `_permission-check/` in the libs-* repos, and the
+  Phase 6 test release `com/acmebank/csv-converter/0.0.21/` in `libs-release-local` (admin can delete in UI).
 - GitHub: `origin` = https://github.com/mpriyankdev/csv-pipeline.git, `main` tracks `origin/main`.
   **Public** → Jenkins clones anonymously; no GitHub credential needed. Never commit secrets.

@@ -50,7 +50,7 @@ See [docs/runbook.md](docs/runbook.md) for the step-by-step setup and [docs/adr]
 - [x] 3 — Domain logic (TDD)
 - [x] 4 — AWS adapters + Testcontainers integration tests
 - [x] 5 — Full infrastructure (modules, remote state, IAM, DLQ)
-- [ ] 6 — CI pipeline → Artifactory
+- [x] 6 — CI pipeline → Artifactory
 - [ ] 7 — CD pipeline → ECR + tofu + smoke test
 - [ ] 8 — Observability & reporting
 - [ ] 9 — Hardening (1 GB file, poison messages, cold start)
