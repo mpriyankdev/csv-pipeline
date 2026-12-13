@@ -1,0 +1,3 @@
+# The image is built only from the packaged artifact: send nothing else to the Docker daemon.
+*
+!target/*-lambda.zip

@@ -1,0 +1,7 @@
+# Line endings must not depend on the developer's OS: Jenkins and the Lambda image are Linux.
+* text=auto
+*.sh   text eol=lf
+mvnw   text eol=lf
+*.cmd  text eol=crlf
+*.jar  binary
+*.zip  binary

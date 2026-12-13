@@ -50,7 +50,8 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - [ ] Phase 2: walking skeleton (Spring Cloud Function Lambda, container image, deployed by tofu)
 - [ ] Phases 3–10: see `README.md`
 
-Open items on the user's side:
-1. In the Artifactory UI, create user `jenkins-deployer` and permission `ci-deploy` (runbook step 2).
-2. Create the GitHub repository and share its URL and whether it is public or private. Then add it as
-   `origin` and push. A private repository needs a GitHub token stored as a Jenkins credential.
+Platform setup (done 2026-12-13):
+- Artifactory user `jenkins-deployer` + permission `ci-deploy` exist and were verified (deploy 201,
+  delete 403 by design). Leftover test files under `_permission-check/` in the libs-* repos.
+- GitHub: `origin` = https://github.com/mpriyankdev/csv-pipeline.git, `main` tracks `origin/main`.
+  **Public** → Jenkins clones anonymously; no GitHub credential needed. Never commit secrets.
