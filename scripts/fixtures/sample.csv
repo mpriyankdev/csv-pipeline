@@ -1,0 +1,3 @@
+transaction_id,account_iban,booking_date,value_date,amount,currency,direction,counterparty_name,reference
+TX-0001-AB,DE89370400440532013000,2026-12-13,2026-12-13,100.50,EUR,CREDIT,"Acme, Ltd",INV-1
+TX-0002-AB,GB29NWBK60161331926819,2026-12-13,2026-12-14,20.00,GBP,DEBIT,"Pipe | Co",

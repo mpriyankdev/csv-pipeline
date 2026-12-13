@@ -25,6 +25,10 @@ services:
       FLOCI_SERVICES_ECR_DOCKER_NETWORK: devnet
       FLOCI_SERVICES_ECR_REGISTRY_BASE_PORT: "5100"  # pin ECR backing registry to localhost:5100
       FLOCI_SERVICES_ECR_REGISTRY_MAX_PORT: "5100"
+      # Repository URIs as localhost:5100/<account>/<region>/<repo>. The default "hostname" style
+      # (<account>.dkr.ecr.<region>.localhost:4566/<repo>) fails to pull on Docker Engine 29+
+      # (containerd image store): only localhost/127.0.0.1 may use plain HTTP, *.localhost is HTTPS.
+      FLOCI_SERVICES_ECR_URI_STYLE: path
     volumes:
       - floci-data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock    # Floci starts Lambda/ECR containers on the host daemon
