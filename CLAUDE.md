@@ -60,13 +60,14 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - Packaged builds need `mvn clean verify`: `copy-dependencies` never removes stale jars from `target/lib`.
 - FastCSV 4.4 accepts unclosed quotes by default and its `allowExtraFields` is deprecated: keep the
   explicit `extraFieldStrategy(IGNORE)` / `allowUnclosedQuote(false)` settings.
-- Do not script Java edits through Python string literals: backslash escapes get mangled. Use the editor.
+- Do not script edits (Java OR docs) through Python string literals: backslash escapes get mangled
+  (`\r` became a real CR, `\` + newline vanished). Use the editor, and verify the file as committed.
 - Libraries close the streams they write to (Jackson's AUTO_CLOSE_TARGET): `Upload.stream().close()` must
   never abort an upload. A fake that differs from the real adapter hides bugs: extend the contract tests.
 - `mvn verify` needs Docker (Testcontainers starts Floci for `*IT`); `-DskipITs` without it.
 - Floci emits no Lambda REPORT lines: use `docker stats` on the `floci-aws-csv-converter-*` container.
 - Floci enforces neither IAM nor resource policies (bucket/queue policies): only `tofu test` checks them.
-- Windows `aws.exe` prints CRLF: in bash loops over `--output text`, pipe through `tr -d ''`.
+- Windows `aws.exe` prints CRLF: in bash loops over `--output text`, pipe through `tr -d '\r'`.
 - `tofu test` mocks: give computed ARNs realistic `mock_resource` defaults, or the provider rejects them.
 - Every `tofu` command (also `init`, for the S3 backend) needs the Floci env vars (`test`/`test`, endpoint).
 - Secrets live in `platform/.env` (git-ignored). Never commit them.

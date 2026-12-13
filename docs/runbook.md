@@ -186,7 +186,8 @@ and the plan must then say "has moved to", never "destroy" plus "create".
 
 **Restore an earlier state version** (after a bad apply, migration or manual edit):
 ```bash
-aws s3api list-object-versions --bucket local-acme-tfstate --prefix envs/local/terraform.tfstate   --query 'Versions[].[VersionId,LastModified,Size]' --output text | tr -d '' | head
+aws s3api list-object-versions --bucket local-acme-tfstate --prefix envs/local/terraform.tfstate \
+  --query 'Versions[].[VersionId,LastModified,Size]' --output text | tr -d '\r' | head
 aws s3api get-object --bucket local-acme-tfstate --key envs/local/terraform.tfstate --version-id <id> old.tfstate
 cd infra/envs/local && tofu state push -force ../../../old.tfstate   # then: tofu plan, and check it
 ```
@@ -216,7 +217,7 @@ export AWS_ENDPOINT_URL=http://localhost:4566
 (PowerShell: `$env:AWS_ENDPOINT_URL="http://localhost:4566"` etc.)
 
 The Windows `aws.exe` prints **CRLF** line endings. In Git Bash loops over `--output text`, strip them
-(`... | tr -d '' | while read ...`), or IDs arrive with a hidden `` and are rejected ("Invalid version id").
+(`... | tr -d '\r' | while read ...`), or IDs arrive with a hidden `\r` and are rejected ("Invalid version id").
 
 ## Troubleshooting
 **Artifactory never comes up; its log shows `password authentication failed for user "artifactory"`.**
