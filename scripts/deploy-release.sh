@@ -9,6 +9,8 @@
 #   ARTIFACTORY_URL                          default http://localhost:8081/artifactory (Jenkins: artifactory:8081)
 #   AWS_ENDPOINT_URL                         default http://localhost:4566 (Jenkins: http://floci:4566)
 #   SMOKE=0                                  skip the smoke test
+#   DEPLOY_RESULT=<file>                     write key=value facts as they become known (version, git_sha,
+#                                            previous, image, deployed, smoke): the CD pipeline reads them
 # Exit codes: 0 deployed (and smoke test passed), 1 deploy failed, 3 deployed but the smoke test failed.
 #
 # The tooling (this script) comes from the current checkout. The payload comes from the RELEASE's commit:
@@ -32,6 +34,8 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 # The password goes to curl through a config on stdin, never on a command line (visible in `ps`).
 art() { printf 'user = "%s:%s"\n' "$ARTIFACTORY_USER" "$ARTIFACTORY_PASSWORD" | curl -sS -K - "$@"; }
 awsq() { aws "$@" | tr -d '\r'; }   # Windows aws.exe prints CRLF
+result() { [ -z "${DEPLOY_RESULT:-}" ] || echo "$1=$2" >> "$DEPLOY_RESULT"; }
+[ -z "${DEPLOY_RESULT:-}" ] || : > "$DEPLOY_RESULT"
 
 : "${ARTIFACTORY_USER:?set ARTIFACTORY_USER/ARTIFACTORY_PASSWORD (laptop: set -a; . platform/.env; set +a)}"
 : "${ARTIFACTORY_PASSWORD:?}"
@@ -58,6 +62,7 @@ EXPECTED_SHA256="$(jq -r '.checksums.sha256' "$WORK/info.json")"
 GIT_SHA="$(art --fail "$STORAGE?properties=git.sha" | jq -r '.properties["git.sha"][0] // empty')"
 [ -n "$GIT_SHA" ] || fail "release $VERSION has no git.sha property: not published by CI, refusing to deploy"
 echo "  release $VERSION, commit $GIT_SHA, sha256 $EXPECTED_SHA256"
+result version "$VERSION"; result git_sha "$GIT_SHA"
 
 step "Download and verify the artifact"
 art --fail -o "$WORK/$ZIP_NAME" "$ARTIFACTORY_URL/$REPO/$GROUP_PATH/$VERSION/$ZIP_NAME"
@@ -94,6 +99,7 @@ PREVIOUS="$(awsq lambda list-tags --resource "$(awsq lambda get-function --funct
   --query Configuration.FunctionArn --output text 2>/dev/null)" --query 'Tags."app.version"' --output text 2>/dev/null || true)"
 case "$PREVIOUS" in None|unknown|"") PREVIOUS="" ;; esac   # the CLI prints None for a missing tag
 echo "  currently deployed: ${PREVIOUS:-none}"
+result previous "$PREVIOUS"; result image "$IMAGE"
 # TF_VAR_*: a release older than a variable simply ignores it (a -var would be an error there).
 export TF_VAR_aws_endpoint="$AWS_ENDPOINT_URL" TF_VAR_app_version="$VERSION" TF_VAR_app_git_sha="$GIT_SHA"
 [ -n "${TF_PLUGIN_CACHE_DIR:-}" ] && mkdir -p "$TF_PLUGIN_CACHE_DIR"
@@ -103,11 +109,13 @@ tofu -chdir="$WORK/src/infra/envs/local" apply -input=false -auto-approve -no-co
 grep -E '^(  # |Plan:|Apply complete)' "$WORK/apply.log" || true   # the summary; the full log only on failure
 DEPLOYED="$(awsq lambda get-function --function-name "$FUNCTION" --query Code.ImageUri --output text)"
 [ "$DEPLOYED" = "$IMAGE" ] || fail "the function runs $DEPLOYED, expected $IMAGE"
+result deployed true
 
 printf '\n==> Deployed %s (was %s)\n  commit    %s\n  image     %s\n  artifact  sha256:%s\n' \
   "$VERSION" "${PREVIOUS:-none}" "$GIT_SHA" "$IMAGE" "$ACTUAL_SHA256"
 
 if [ "${SMOKE:-1}" != 0 ]; then
   step "Smoke test (the release's own scripts/smoke-local.sh and golden files)"
-  "$WORK/src/scripts/smoke-local.sh" || { echo "SMOKE TEST FAILED for $VERSION" >&2; exit 3; }
+  "$WORK/src/scripts/smoke-local.sh" || { result smoke failed; echo "SMOKE TEST FAILED for $VERSION" >&2; exit 3; }
+  result smoke passed
 fi

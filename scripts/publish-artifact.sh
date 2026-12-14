@@ -16,6 +16,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 ZIP="$ROOT/app/target/csv-converter-$VERSION-lambda.zip"
 [ -f "$ZIP" ] || { echo "Missing $ZIP: was the build run with -Drevision=$VERSION?" >&2; exit 2; }
+# What happened, for the caller (CI triggers CD only for a fresh release): published | already-published
+STATUS_FILE="$ROOT/app/target/publish-status"
+rm -f "$STATUS_FILE"
 PATH_IN_REPO="com/acmebank/csv-converter/$VERSION/csv-converter-$VERSION-lambda.zip"
 STORAGE="$ARTIFACTORY_URL/api/storage/$REPO/$PATH_IN_REPO"
 
@@ -33,6 +36,7 @@ case "$code" in
     published_sha=$(art "$STORAGE?properties=git.sha" | jq -r '.properties["git.sha"][0] // "none"')
     if [ "$published_sha" = "$GIT_SHA" ]; then
       echo "Already published from this commit: nothing to do (releases are immutable)."
+      echo already-published > "$STATUS_FILE"
       exit 0
     fi
     echo "ERROR: $VERSION is already published from commit $published_sha, not $GIT_SHA." >&2
@@ -59,3 +63,4 @@ if [ "$stored" != "$sha256" ] || [ "$stored_sha" != "$GIT_SHA" ]; then
   exit 1
 fi
 echo "Published and verified: $(jq -r '.downloadUri' <<<"$info")"
+echo published > "$STATUS_FILE"

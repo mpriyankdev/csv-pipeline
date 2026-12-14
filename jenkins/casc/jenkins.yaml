@@ -105,3 +105,28 @@ jobs:
           }
         }
       }
+  # CD (ADR 0014): one job, always from main (the tooling); the payload comes from the release's commit.
+  # VERSION is declared here as well as in Jenkinsfile.cd: Jenkins learns a pipeline's parameters only when it
+  # first runs, so without this the very first trigger from CI would not be able to pass VERSION.
+  - script: |
+      pipelineJob('csv-pipeline-cd') {
+        displayName('csv-pipeline CD (local)')
+        description('Deploy a CI release from Artifactory to Floci, then smoke-test it. Defined in jenkins/casc/jenkins.yaml.')
+        parameters {
+          stringParam('VERSION', 'latest', 'Release to deploy (e.g. 0.1.23), or latest')
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url('https://github.com/mpriyankdev/csv-pipeline.git')
+                }
+                branch('*/main')
+              }
+            }
+            scriptPath('Jenkinsfile.cd')
+            lightweight(true)
+          }
+        }
+      }

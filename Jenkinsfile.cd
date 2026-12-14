@@ -1,0 +1,50 @@
+// CD pipeline (Phase 7, ADR 0014): deploy a CI release from Artifactory to the local environment on Floci.
+// Job "csv-pipeline-cd" (jenkins/casc/jenkins.yaml). Started by CI after each fresh release on main, or by hand
+// with any release version (e.g. to roll back).
+//
+// The tooling (this file, scripts/deploy-release.sh) comes from main. The payload (Dockerfile, infrastructure,
+// smoke test) comes from the release's own commit: deploy-release.sh extracts it with git archive <git.sha>.
+pipeline {
+  agent any
+
+  parameters {
+    // Keep in sync with the job definition in jenkins/casc/jenkins.yaml
+    string(name: 'VERSION', defaultValue: 'latest', description: 'Release to deploy (e.g. 0.1.23), or latest')
+  }
+
+  options {
+    timeout(time: 20, unit: 'MINUTES')
+    timestamps()
+    disableConcurrentBuilds()                 // one deployment at a time (the tofu state lock is the backstop)
+    buildDiscarder(logRotator(numToKeepStr: '30'))
+  }
+
+  environment {
+    ARTIFACTORY_URL = 'http://artifactory:8081/artifactory'
+    DEPLOY_RESULT = "${env.WORKSPACE}/deploy-result.properties"
+  }
+
+  stages {
+    stage('Deploy + smoke test') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'artifactory',
+            usernameVariable: 'ARTIFACTORY_USER', passwordVariable: 'ARTIFACTORY_PASSWORD')]) {
+          sh 'scripts/deploy-release.sh "$VERSION"'
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      script {
+        // "latest" is resolved by the script: show what was really deployed, and what ran before.
+        def r = fileExists(env.DEPLOY_RESULT) ? readProperties(file: env.DEPLOY_RESULT) : [:]
+        currentBuild.description = "${r.version ?: params.VERSION} (was ${r.previous ?: 'none'})" +
+            (r.git_sha ? " @ ${r.git_sha.take(12)}" : '')
+      }
+      archiveArtifacts artifacts: 'deploy-result.properties', allowEmptyArchive: true
+      cleanWs()
+    }
+  }
+}

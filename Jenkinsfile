@@ -32,6 +32,7 @@ pipeline {
     // The Maven wrapper downloads Maven itself through Artifactory too (not straight from Maven Central).
     MVNW_REPOURL = 'http://artifactory:8081/artifactory/libs-virtual'
     RELEASE_LINE = '0.1'                      // major.minor; raise it deliberately, in a reviewed commit
+    CD_JOB = '/csv-pipeline-cd'               // started after each fresh release on main
   }
 
   stages {
@@ -90,6 +91,23 @@ pipeline {
         withCredentials([usernamePassword(credentialsId: 'artifactory',
             usernameVariable: 'ARTIFACTORY_USER', passwordVariable: 'ARTIFACTORY_PASSWORD')]) {
           sh 'scripts/publish-artifact.sh'   // VERSION, GIT_SHA, BUILD_URL, BUILD_NUMBER come from the environment
+        }
+      }
+    }
+
+    // Continuous deployment to local (ADR 0014): a FRESH release starts the CD job. A rebuild of an already
+    // published commit does not redeploy. wait: false - CD has its own result; CI does not hold an executor.
+    stage('Trigger CD') {
+      when { branch 'main' }
+      steps {
+        script {
+          def status = readFile('app/target/publish-status').trim()
+          if (status == 'published') {
+            build job: env.CD_JOB, wait: false, parameters: [string(name: 'VERSION', value: env.VERSION)]
+            echo "Started ${env.CD_JOB} for ${env.VERSION}"
+          } else {
+            echo "Not deploying: ${env.VERSION} was ${status}."
+          }
         }
       }
     }
