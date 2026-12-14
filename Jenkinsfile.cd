@@ -4,6 +4,25 @@
 //
 // The tooling (this file, scripts/deploy-release.sh) comes from main. The payload (Dockerfile, infrastructure,
 // smoke test) comes from the release's own commit: deploy-release.sh extracts it with git archive <git.sha>.
+//
+// Outcomes:  SUCCESS   deployed, smoke test passed, image without fixable HIGH/CRITICAL findings
+//            UNSTABLE  deployed and smoke-tested, but the image has fixable HIGH findings (see image-scan.json)
+//            FAILURE   not deployed (refused, image blocked, apply failed), or the smoke test failed; in the
+//                      last case the previous release is redeployed automatically (rollback) and smoke-tested.
+
+// Run the deploy script; returns its exit code and the facts it recorded.
+def deploy(String version, String resultFile, String extraEnv = '') {
+  def rc
+  withCredentials([usernamePassword(credentialsId: 'artifactory',
+      usernameVariable: 'ARTIFACTORY_USER', passwordVariable: 'ARTIFACTORY_PASSWORD')]) {
+    withEnv(["DEPLOY_RESULT=${resultFile}", "IMAGE_SCAN_REPORT=${resultFile}.image-scan.json"] +
+            (extraEnv ? [extraEnv] : [])) {
+      rc = sh(script: "scripts/deploy-release.sh '${version}'", returnStatus: true)
+    }
+  }
+  return [rc: rc, facts: fileExists(resultFile) ? readProperties(file: resultFile) : [:]]
+}
+
 pipeline {
   agent any
 
@@ -13,7 +32,7 @@ pipeline {
   }
 
   options {
-    timeout(time: 20, unit: 'MINUTES')
+    timeout(time: 30, unit: 'MINUTES')       // a deployment plus a possible rollback
     timestamps()
     disableConcurrentBuilds()                 // one deployment at a time (the tofu state lock is the backstop)
     buildDiscarder(logRotator(numToKeepStr: '30'))
@@ -21,15 +40,62 @@ pipeline {
 
   environment {
     ARTIFACTORY_URL = 'http://artifactory:8081/artifactory'
-    DEPLOY_RESULT = "${env.WORKSPACE}/deploy-result.properties"
+    IMAGE_SCAN = 'required'                   // CD never deploys an unscanned image
   }
 
   stages {
     stage('Deploy + smoke test') {
       steps {
-        withCredentials([usernamePassword(credentialsId: 'artifactory',
-            usernameVariable: 'ARTIFACTORY_USER', passwordVariable: 'ARTIFACTORY_PASSWORD')]) {
-          sh 'scripts/deploy-release.sh "$VERSION"'
+        script {
+          if (!(params.VERSION ==~ /latest|\d+\.\d+\.\d+/)) {
+            error "VERSION must be a release (MAJOR.MINOR.PATCH) or latest, not '${params.VERSION}'"
+          }
+          def d = deploy(params.VERSION, "${env.WORKSPACE}/deploy.properties")
+          env.DEPLOYED_VERSION = d.facts.version ?: params.VERSION
+          env.PREVIOUS_VERSION = d.facts.previous ?: ''
+          env.GIT_SHA = d.facts.git_sha ?: ''
+          currentBuild.description = "${env.DEPLOYED_VERSION} (was ${env.PREVIOUS_VERSION ?: 'none'})" +
+              (env.GIT_SHA ? " @ ${env.GIT_SHA.take(12)}" : '')
+
+          if (d.rc == 3) {
+            // Deployed, but it does not work: restore the previous release (next stage), and fail the build.
+            env.ROLLBACK = 'true'
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+              error "Smoke test FAILED for ${env.DEPLOYED_VERSION}"
+            }
+          } else if (d.rc != 0) {
+            // "previous" is recorded just before tofu apply: without it, nothing was touched.
+            error "Deployment of ${params.VERSION} failed (exit ${d.rc}); see the log above. " +
+                  (d.facts.containsKey('previous') ? 'tofu apply ran and may have changed the environment: check it.'
+                                                   : 'Nothing was changed: the previous release is still running.')
+          } else if ((d.facts.image_high ?: '0') != '0') {
+            unstable "Deployed, but the image has ${d.facts.image_high} fixable HIGH vulnerabilities " +
+                     '(base image OS packages): see deploy.properties.image-scan.json'
+          }
+        }
+      }
+    }
+
+    stage('Rollback') {
+      when { environment name: 'ROLLBACK', value: 'true' }
+      steps {
+        script {
+          def target = env.PREVIOUS_VERSION
+          if (!(target ==~ /\d+\.\d+\.\d+/) || target == env.DEPLOYED_VERSION) {
+            // e.g. nothing tagged before, a laptop SNAPSHOT, or the same version: nothing safe to go back to.
+            currentBuild.description += " - smoke FAILED, NO rollback (previous: ${target ?: 'unknown'})"
+            error "No release to roll back to (previous: '${target ?: 'unknown'}'). " +
+                  "${env.DEPLOYED_VERSION} stays deployed and is BROKEN: deploy a known-good release by hand."
+          }
+          echo "Rolling back to ${target}"
+          // Restoring service comes first: a newer CVE in the old image must not block it (reported, not gated).
+          def r = deploy(target, "${env.WORKSPACE}/rollback.properties", 'IMAGE_SCAN_GATE=report')
+          if (r.rc != 0) {
+            currentBuild.description += " - smoke FAILED, rollback to ${target} FAILED"
+            error "Rollback to ${target} FAILED too (exit ${r.rc}): the environment needs attention NOW."
+          }
+          currentBuild.description += " - smoke FAILED, rolled back to ${target}"
+          echo "Rolled back to ${target}; its smoke test passed. ${env.DEPLOYED_VERSION} needs a fix."
         }
       }
     }
@@ -37,13 +103,7 @@ pipeline {
 
   post {
     always {
-      script {
-        // "latest" is resolved by the script: show what was really deployed, and what ran before.
-        def r = fileExists(env.DEPLOY_RESULT) ? readProperties(file: env.DEPLOY_RESULT) : [:]
-        currentBuild.description = "${r.version ?: params.VERSION} (was ${r.previous ?: 'none'})" +
-            (r.git_sha ? " @ ${r.git_sha.take(12)}" : '')
-      }
-      archiveArtifacts artifacts: 'deploy-result.properties', allowEmptyArchive: true
+      archiveArtifacts artifacts: '*.properties, *.json', allowEmptyArchive: true
       cleanWs()
     }
   }

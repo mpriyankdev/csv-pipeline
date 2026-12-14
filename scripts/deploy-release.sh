@@ -10,7 +10,11 @@
 #   AWS_ENDPOINT_URL                         default http://localhost:4566 (Jenkins: http://floci:4566)
 #   SMOKE=0                                  skip the smoke test
 #   DEPLOY_RESULT=<file>                     write key=value facts as they become known (version, git_sha,
-#                                            previous, image, deployed, smoke): the CD pipeline reads them
+#                                            image_*, previous, image, deployed, smoke): the CD pipeline reads them
+#   IMAGE_SCAN=required                      fail if trivy is missing (default auto: warn and skip; CD: required)
+#   IMAGE_SCAN_GATE=report                   never block on findings (rollbacks); default block
+#   IMAGE_GATE_SEVERITY                      severities that block, default CRITICAL (e.g. HIGH,CRITICAL)
+#   IMAGE_SCAN_REPORT=<file>                 where to write the full JSON report (CD archives it)
 # Exit codes: 0 deployed (and smoke test passed), 1 deploy failed, 3 deployed but the smoke test failed.
 #
 # The tooling (this script) comes from the current checkout. The payload comes from the RELEASE's commit:
@@ -87,6 +91,34 @@ docker build -q -t "$IMAGE" \
   --build-arg VERSION="$VERSION" --build-arg GIT_SHA="$GIT_SHA" --build-arg ARTIFACT_SHA256="$ACTUAL_SHA256" \
   "$WORK/src/app" >/dev/null
 echo "  $IMAGE"
+
+step "Scan the image (Trivy), before it reaches ECR"
+# Policy (ADR 0014): fixable findings at IMAGE_GATE_SEVERITY (default CRITICAL) block the deployment; fixable
+# HIGH findings are counted (CD marks the build UNSTABLE) and reported. IMAGE_SCAN_GATE=report never blocks:
+# for rollbacks, whose job is to restore service. CI already gated our own jars; this adds the base image's OS.
+if ! command -v trivy >/dev/null; then
+  [ "${IMAGE_SCAN:-auto}" = required ] && fail "trivy not found, and IMAGE_SCAN=required"
+  echo "  WARNING: trivy is not installed here: image NOT scanned (the CD pipeline always scans)"
+  result image_scan skipped
+else
+  REPORT="${IMAGE_SCAN_REPORT:-$WORK/image-scan.json}"
+  trivy image --quiet --scanners vuln --ignore-unfixed --format json --output "$REPORT" "$IMAGE"
+  count() { jq --arg s "$1" '[.Results[]?.Vulnerabilities[]? | select(.Severity == $s)] | length' "$REPORT"; }
+  CRITICAL="$(count CRITICAL)"; HIGH="$(count HIGH)"
+  echo "  fixable vulnerabilities: CRITICAL $CRITICAL, HIGH $HIGH"
+  result image_critical "$CRITICAL"; result image_high "$HIGH"
+  GATE_SEVERITY="${IMAGE_GATE_SEVERITY:-CRITICAL}"
+  if ! trivy image --quiet --scanners vuln --ignore-unfixed --severity "$GATE_SEVERITY" --exit-code 1 \
+       --format table "$IMAGE"; then
+    if [ "${IMAGE_SCAN_GATE:-block}" = report ]; then
+      echo "  WARNING: fixable $GATE_SEVERITY findings, deploying anyway (IMAGE_SCAN_GATE=report)"
+    else
+      result image_scan blocked
+      fail "image has fixable $GATE_SEVERITY vulnerabilities: not pushed, nothing deployed"
+    fi
+  fi
+  result image_scan passed
+fi
 
 step "Push to ECR"
 # Docker commands run on the host's daemon, which reaches Floci as localhost:4566 (also from inside Jenkins).
