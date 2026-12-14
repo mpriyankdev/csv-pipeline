@@ -75,6 +75,14 @@ resource "aws_iam_role_policy" "this" {
         Resource = var.results_topic_arn
       },
       {
+        # Poison messages (unreadable bodies) go straight to the DLQ instead of 3 useless deliveries (ADR 0016).
+        # Only this queue: the function can never write into file-events (or anything else) itself.
+        Sid      = "DeadLetterPoisonMessages"
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = var.dead_letter_queue_arn
+      },
+      {
         # PutMetricData has no resource-level permissions: AWS only accepts "*". The namespace condition is how
         # it is narrowed: the function can write metrics only into its own namespace (ADR 0015).
         Sid      = "PublishMetrics"
@@ -108,6 +116,8 @@ resource "aws_lambda_function" "this" {
         JOB_LEASE_SECONDS = tostring(local.job_lease_seconds)
         # The same value as the IAM condition on cloudwatch:namespace: code and permission cannot drift apart.
         METRICS_NAMESPACE = var.metrics_namespace
+        # Where poison messages go (ADR 0016); the IAM statement above allows exactly this queue.
+        DEAD_LETTER_QUEUE_URL = var.dead_letter_queue_url
         # JSON (ECS) logs with jobId/objectKey/attempt/messageId fields (NFR4, ADR 0015); read by Spring Boot
         # as logging.structured.format.console. Tests and laptop runs stay plain text.
         LOGGING_STRUCTURED_FORMAT_CONSOLE = "ecs"

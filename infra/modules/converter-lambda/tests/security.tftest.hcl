@@ -24,6 +24,9 @@ variables {
   jobs_table_name      = "file-jobs"
   jobs_table_arn       = "arn:aws:dynamodb:us-east-1:123456789012:table/file-jobs"
   results_topic_arn    = "arn:aws:sns:us-east-1:123456789012:file-processing-results"
+
+  dead_letter_queue_url = "https://sqs.us-east-1.amazonaws.com/123456789012/file-events-dlq"
+  dead_letter_queue_arn = "arn:aws:sqs:us-east-1:123456789012:file-events-dlq"
 }
 
 run "iam_policy_is_least_privilege" {
@@ -75,8 +78,23 @@ run "iam_policy_is_least_privilege" {
       "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem",
       "sns:Publish",
       "cloudwatch:PutMetricData",
+      "sqs:SendMessage",
     ])
     error_message = "The Lambda's actions differ from the reviewed list (NFR8)."
+  }
+
+  assert {
+    # Poison messages (ADR 0016): the function may send to the DLQ, and to nothing else.
+    condition = toset(flatten([
+      for s in jsondecode(aws_iam_role_policy.this.policy).Statement : flatten([s.Resource])
+      if contains(flatten([s.Action]), "sqs:SendMessage")
+    ])) == toset(["arn:aws:sqs:us-east-1:123456789012:file-events-dlq"])
+    error_message = "sqs:SendMessage must be limited to the file-events DLQ."
+  }
+
+  assert {
+    condition     = aws_lambda_function.this.environment[0].variables.DEAD_LETTER_QUEUE_URL == var.dead_letter_queue_url
+    error_message = "The function must be told the same DLQ that its permission allows."
   }
 
   assert {

@@ -86,3 +86,13 @@ variable "metrics_namespace" {
     error_message = "The metrics namespace must not be empty or start with AWS/ (reserved for AWS services)."
   }
 }
+
+variable "dead_letter_queue_url" {
+  description = "The file-events DLQ: poison messages are sent here directly (ADR 0016)."
+  type        = string
+}
+
+variable "dead_letter_queue_arn" {
+  description = "The same DLQ, for the IAM statement that allows exactly this queue."
+  type        = string
+}

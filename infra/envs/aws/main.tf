@@ -71,6 +71,9 @@ module "converter_lambda" {
   jobs_table_arn       = module.job_reporting.table_arn
   results_topic_arn    = module.job_reporting.topic_arn
 
+  dead_letter_queue_url = module.file_event_queue.dlq_url
+  dead_letter_queue_arn = module.file_event_queue.dlq_arn
+
   tags = {
     "app.version" = var.app_version
     "app.git-sha" = var.app_git_sha

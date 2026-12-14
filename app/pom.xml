@@ -187,11 +187,10 @@
       <artifactId>testcontainers-junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- Tests only: receive what SNS delivers to an SQS subscriber (the Lambda itself never calls SQS) -->
+    <!-- Poison messages straight to the DLQ (ADR 0016); the tests also read SNS deliveries with it -->
     <dependency>
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>sqs</artifactId>
-      <scope>test</scope>
       <exclusions>
         <exclusion>
           <groupId>software.amazon.awssdk</groupId>

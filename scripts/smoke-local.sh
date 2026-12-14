@@ -6,7 +6,8 @@
 #   3. a file with a broken header -> failed/ copy + .error.json, job FAILED, FAILED event
 #   4. that failed file fires the files-failed alarm, and its ALARM notification reaches the ops-alerts queue
 #      (metric -> alarm -> SNS -> subscriber; Phase 8, ADR 0015)
-#   and the DLQ is unchanged. Only the AWS CLI and coreutils are used (it runs in Jenkins too, Phase 7).
+#   5. a message that is not an S3 notification lands in the DLQ within seconds, with its reason (ADR 0016)
+#   and the DLQ is unchanged afterwards. Only the AWS CLI and coreutils are used (it runs in Jenkins too, Phase 7).
 # Exit code 0 = pass.
 set -euo pipefail
 
@@ -21,7 +22,8 @@ GOLDEN="$ROOT/app/src/test/resources/golden/mixed"
 out() { tofu -chdir="$ROOT/infra/envs/local" output -raw "$1"; }
 local_url() { echo "$AWS_ENDPOINT_URL/${1#*://*/}"; } # queue URLs use Floci's internal host name
 IN="$(out inbound_bucket)"; OUT="$(out outbound_bucket)"; TABLE="$(out jobs_table)"
-DLQ="$(local_url "$(out file_events_dlq_url)")"; AUDIT="$(local_url "$(out results_audit_queue_url)")"
+EVENTS="$(local_url "$(out file_events_queue_url)")"; DLQ="$(local_url "$(out file_events_dlq_url)")"
+AUDIT="$(local_url "$(out results_audit_queue_url)")"
 OPS="$(local_url "$(out ops_alerts_queue_url)")"; FAILED_ALARM="$(out function_name)-files-failed"
 ALARM_TIMEOUT="${ALARM_TIMEOUT:-180}" # seconds; Floci evaluates alarms about once a minute
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%S)" # alarm notifications older than this belong to earlier runs
@@ -34,9 +36,11 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "ok      $*"; }
 
-dlq_count() {
-  aws sqs get-queue-attributes --queue-url "$DLQ" --attribute-names ApproximateNumberOfMessages \
-    --query 'Attributes.ApproximateNumberOfMessages' --output text
+dlq_count() { # visible + in flight: step 5 briefly hides messages that are not its own while it looks
+  aws sqs get-queue-attributes --queue-url "$DLQ" \
+    --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible \
+    --query '[Attributes.ApproximateNumberOfMessages, Attributes.ApproximateNumberOfMessagesNotVisible]' \
+    --output text | tr -d '\r' | awk '{ print $1 + $2 }'
 }
 put() { # <local file> <key> -> job id (<bucket>/<key>#<etag>)
   local etag; etag="$(aws s3api put-object --bucket "$IN" --key "$2" --body "$1" --query ETag --output text)"
@@ -166,6 +170,23 @@ else
   ok "ALARM notification in ops-alerts"
 fi
 
+echo "--- 5. a poison message goes straight to the DLQ (ADR 0016), with its reason; consumed again"
+POISON="$RUN poison: not an S3 notification"
+aws sqs send-message --queue-url "$EVENTS" --message-body "$POISON" >/dev/null
+start=$(date +%s); reason=""
+until [ -n "$reason" ]; do
+  (( $(date +%s) - start >= 60 )) && fail "poison message not in the DLQ after 60s (retried instead?)"
+  while IFS=$'\t' read -r handle body reason_found; do
+    [ "$body" = "$POISON" ] || continue # someone else's: visible again in 5 s
+    aws sqs delete-message --queue-url "$DLQ" --receipt-handle "$handle"
+    reason="$reason_found"
+  done < <(aws sqs receive-message --queue-url "$DLQ" --max-number-of-messages 10 --wait-time-seconds 1 \
+             --visibility-timeout 5 --message-attribute-names poisonReason \
+             --query 'Messages[].[ReceiptHandle,Body,MessageAttributes.poisonReason.StringValue]' --output text \
+           | tr -d '\r' | grep -v '^None$' || true)
+done
+ok "in the DLQ after $(( $(date +%s) - start ))s, reason: ${reason:0:60}"
+
 DLQ_AFTER="$(dlq_count)"
-[ "$DLQ_AFTER" = "$DLQ_BEFORE" ] || fail "DLQ grew from $DLQ_BEFORE to $DLQ_AFTER"
+[ "$DLQ_AFTER" = "$DLQ_BEFORE" ] || fail "DLQ changed from $DLQ_BEFORE to $DLQ_AFTER messages"
 echo "PASS"

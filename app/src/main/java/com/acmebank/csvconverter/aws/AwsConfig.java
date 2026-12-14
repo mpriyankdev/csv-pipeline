@@ -1,5 +1,6 @@
 package com.acmebank.csvconverter.aws;
 
+import com.acmebank.csvconverter.pipeline.DeadLetters;
 import com.acmebank.csvconverter.pipeline.JobMetrics;
 import com.acmebank.csvconverter.pipeline.JobStore;
 import com.acmebank.csvconverter.pipeline.ObjectStore;
@@ -12,6 +13,7 @@ import software.amazon.awssdk.services.cloudwatch.CloudWatchClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.sns.SnsClient;
+import software.amazon.awssdk.services.sqs.SqsClient;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
@@ -43,6 +45,16 @@ public class AwsConfig {
     @Bean(destroyMethod = "close")
     CloudWatchClient cloudWatchClient() {
         return CloudWatchClient.builder().httpClient(UrlConnectionHttpClient.create()).build();
+    }
+
+    @Bean(destroyMethod = "close")
+    SqsClient sqsClient() {
+        return SqsClient.builder().httpClient(UrlConnectionHttpClient.create()).build();
+    }
+
+    @Bean
+    DeadLetters deadLetters(SqsClient sqs, @Value("${app.dead-letter-queue-url}") String queueUrl) {
+        return new SqsDeadLetters(sqs, required(queueUrl, "app.dead-letter-queue-url (env DEAD_LETTER_QUEUE_URL)"));
     }
 
     @Bean

@@ -8,6 +8,8 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Instant;
 
 import static com.acmebank.csvconverter.TestEvents.EVENT_TIME;
+import com.acmebank.csvconverter.TestEvents;
+
 import static com.acmebank.csvconverter.TestEvents.S3_TEST_EVENT;
 import static com.acmebank.csvconverter.TestEvents.s3Event;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,19 +43,36 @@ class S3EventParserTest {
     void rejectsARecordWithoutETag() {
         var body = s3Event("ObjectCreated:Put", "b", "incoming/x.csv").replace("\"eTag\":\"abc\"", "\"size\":1");
 
-        assertThatThrownBy(() -> parser.parse(body)).isInstanceOf(IllegalArgumentException.class)
+        assertThatThrownBy(() -> parser.parse(body)).isInstanceOf(UnreadableMessageException.class)
                 .hasMessageContaining("eTag");
     }
 
     @Test
     void rejectsMessagesThatAreNotS3Notifications() {
         assertThatThrownBy(() -> parser.parse("{\"hello\":\"world\"}"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(UnreadableMessageException.class)
                 .hasMessageContaining("Records");
     }
 
     @Test
     void rejectsInvalidJson() {
-        assertThatThrownBy(() -> parser.parse("not json")).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> parser.parse("not json")).isInstanceOf(UnreadableMessageException.class)
+                .hasMessageContaining("not JSON");
+    }
+
+    @Test
+    void rejectsAnInvalidEventTime() {
+        var body = s3Event("ObjectCreated:Put", "b", "incoming/x.csv").replace(TestEvents.EVENT_TIME, "yesterday");
+
+        assertThatThrownBy(() -> parser.parse(body)).isInstanceOf(UnreadableMessageException.class)
+                .hasMessageContaining("eventTime");
+    }
+
+    @Test
+    void rejectsABrokenKeyEncoding() {
+        var body = s3Event("ObjectCreated:Put", "b", "incoming/%zz.csv");
+
+        assertThatThrownBy(() -> parser.parse(body)).isInstanceOf(UnreadableMessageException.class)
+                .hasMessageContaining("key");
     }
 }
