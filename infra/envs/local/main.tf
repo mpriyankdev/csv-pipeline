@@ -110,3 +110,15 @@ module "converter_lambda" {
     S3_PATH_STYLE    = "true"
   }
 }
+
+module "operations_alarms" {
+  source = "../../modules/operations-alarms"
+
+  function_name     = module.converter_lambda.function_name
+  dlq_name          = module.file_event_queue.dlq_name
+  metrics_namespace = module.converter_lambda.metrics_namespace
+
+  # Floci evaluates alarms within about a minute; the smoke test reads the alerts from this queue.
+  period_seconds   = 60
+  alert_queue_name = "ops-alerts"
+}

@@ -30,3 +30,8 @@ output "tags" {
 output "timeout_seconds" {
   value = aws_lambda_function.this.timeout
 }
+
+output "metrics_namespace" {
+  description = "Where the function publishes its job metrics (alarms read from here)."
+  value       = var.metrics_namespace
+}

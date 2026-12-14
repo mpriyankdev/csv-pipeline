@@ -77,3 +77,15 @@ module "converter_lambda" {
   }
 
 }
+
+module "operations_alarms" {
+  source = "../../modules/operations-alarms"
+
+  function_name     = module.converter_lambda.function_name
+  dlq_name          = module.file_event_queue.dlq_name
+  metrics_namespace = module.converter_lambda.metrics_namespace
+
+  # AWS sends each address a confirmation link; alerts start once it is clicked. No address in the repo:
+  # set alert_emails in an *.auto.tfvars file (git-ignored, loaded automatically), e.g. alerts.auto.tfvars.
+  alert_emails = var.alert_emails
+}

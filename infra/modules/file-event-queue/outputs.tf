@@ -21,3 +21,8 @@ output "visibility_timeout_seconds" {
 output "max_receive_count" {
   value = var.max_receive_count
 }
+
+output "dlq_name" {
+  description = "For the DLQ alarm (AWS/SQS metrics are keyed by queue name)."
+  value       = aws_sqs_queue.dlq.name
+}

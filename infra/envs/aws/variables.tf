@@ -41,3 +41,9 @@ variable "lambda_timeout_seconds" {
   type        = number
   default     = 60
 }
+
+variable "alert_emails" {
+  description = "Who gets the operations alerts (email; each must confirm the subscription once)."
+  type        = list(string)
+  default     = []
+}

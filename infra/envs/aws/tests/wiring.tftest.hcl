@@ -117,3 +117,21 @@ run "an_unknown_release_is_marked_as_such" {
     error_message = "Without a release (e.g. deploy from a laptop without version), the tag must say so."
   }
 }
+
+run "alarms_watch_this_environment" {
+  command = apply
+
+  assert {
+    condition = (module.operations_alarms.alarm_names == [
+      "${module.converter_lambda.function_name}-dlq-not-empty",
+      "${module.converter_lambda.function_name}-errors",
+      "${module.converter_lambda.function_name}-files-failed",
+    ])
+    error_message = "The three operations alarms must exist for this environment's function."
+  }
+
+  assert {
+    condition     = module.operations_alarms.alert_queue_url == null
+    error_message = "On AWS no SQS alert queue is created unless asked for (subscribers are alert_emails)."
+  }
+}

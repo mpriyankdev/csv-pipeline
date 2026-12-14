@@ -4,6 +4,8 @@
 #      from incoming/, job record PARTIALLY_SUCCEEDED 8/3/5, one result event in results-audit
 #   2. the same bytes uploaded again -> skipped (FR8): no new attempt, no second event, removed from incoming/
 #   3. a file with a broken header -> failed/ copy + .error.json, job FAILED, FAILED event
+#   4. that failed file fires the files-failed alarm, and its ALARM notification reaches the ops-alerts queue
+#      (metric -> alarm -> SNS -> subscriber; Phase 8, ADR 0015)
 #   and the DLQ is unchanged. Only the AWS CLI and coreutils are used (it runs in Jenkins too, Phase 7).
 # Exit code 0 = pass.
 set -euo pipefail
@@ -20,6 +22,9 @@ out() { tofu -chdir="$ROOT/infra/envs/local" output -raw "$1"; }
 local_url() { echo "$AWS_ENDPOINT_URL/${1#*://*/}"; } # queue URLs use Floci's internal host name
 IN="$(out inbound_bucket)"; OUT="$(out outbound_bucket)"; TABLE="$(out jobs_table)"
 DLQ="$(local_url "$(out file_events_dlq_url)")"; AUDIT="$(local_url "$(out results_audit_queue_url)")"
+OPS="$(local_url "$(out ops_alerts_queue_url)")"; FAILED_ALARM="$(out function_name)-files-failed"
+ALARM_TIMEOUT="${ALARM_TIMEOUT:-180}" # seconds; Floci evaluates alarms about once a minute
+STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%S)" # alarm notifications older than this belong to earlier runs
 
 RUN="smoke-$(date -u +%Y%m%d%H%M%S)"
 SRC="incoming/smoke/$RUN/transactions.csv"
@@ -76,7 +81,9 @@ take_event() { # <job id> -> status of this job's event in results-audit (consum
   done
 }
 
+alarm_state() { aws cloudwatch describe-alarms --alarm-names "$FAILED_ALARM" --query 'MetricAlarms[0].StateValue' --output text; }
 DLQ_BEFORE="$(dlq_count)"
+ALARM_BEFORE="$(alarm_state)" # before step 3 uploads the broken file: did step 4 cause the transition?
 
 echo "--- 1. golden file: s3://$IN/$SRC"
 start=$(date +%s)
@@ -122,6 +129,39 @@ exists "$IN" "$BAD" && fail "$BAD is still in incoming/"
 ok "failed/ copy + $(basename "$ERROR_FILE"): $(grep -o '"reason" *: *"[^"]*' "$WORK/error.json" | cut -c1-60)..."
 [ "$(take_event "$BAD_JOB")" = "FAILED" ] || fail "no FAILED event for $BAD_JOB"
 ok "FAILED event in results-audit"
+
+take_alarm() { # -> "fresh" if an ALARM notification for FAILED_ALARM newer than this run arrives (consumed)
+  local msg handle body changed
+  for _ in $(seq 1 10); do
+    msg="$(aws sqs receive-message --queue-url "$OPS" --max-number-of-messages 1 --wait-time-seconds 1 \
+      --visibility-timeout 3 --query 'Messages[0].[ReceiptHandle,Body]' --output text)"
+    [ -z "$msg" ] || [ "$msg" = "None" ] && continue
+    handle="${msg%%$'\t'*}"; body="${msg#*$'\t'}"
+    # The alarm's JSON is a string inside the SNS envelope, so its quotes arrive escaped: \"AlarmName\":\"...\"
+    grep -qF "\\\"AlarmName\\\":\\\"$FAILED_ALARM\\\"" <<<"$body" && grep -qF '\"NewStateValue\":\"ALARM\"' <<<"$body" || continue
+    aws sqs delete-message --queue-url "$OPS" --receipt-handle "$handle" # ours, stale or fresh: consumed
+    changed="$(grep -o '\\"StateChangeTime\\":\\"[0-9T:-]*' <<<"$body" | grep -o '[0-9][0-9T:-]*$')"
+    [[ "$changed" > "$STARTED_AT" || "$changed" == "$STARTED_AT" ]] && { echo fresh; return; }
+  done
+}
+
+echo "--- 4. the failed file fires the alarm $FAILED_ALARM (up to ${ALARM_TIMEOUT}s)"
+start=$(date +%s)
+until [ "$(alarm_state)" = "ALARM" ]; do
+  (( $(date +%s) - start >= ALARM_TIMEOUT )) && fail "$FAILED_ALARM still $(alarm_state) after ${ALARM_TIMEOUT}s"
+  sleep 5
+done
+ok "$FAILED_ALARM is ALARM after $(( $(date +%s) - start ))s"
+if [ "$ALARM_BEFORE" = "ALARM" ]; then
+  # Still firing from a run less than a period ago: no new transition, so no new notification to look for.
+  ok "it was already ALARM before this run: notification not re-checked"
+else
+  start=$(date +%s)
+  until [ "$(take_alarm)" = "fresh" ]; do
+    (( $(date +%s) - start >= 60 )) && fail "no ALARM notification for $FAILED_ALARM in ops-alerts"
+  done
+  ok "ALARM notification in ops-alerts"
+fi
 
 DLQ_AFTER="$(dlq_count)"
 [ "$DLQ_AFTER" = "$DLQ_BEFORE" ] || fail "DLQ grew from $DLQ_BEFORE to $DLQ_AFTER"

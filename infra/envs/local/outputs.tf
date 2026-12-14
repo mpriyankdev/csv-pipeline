@@ -35,3 +35,15 @@ output "results_topic_arn" {
 output "results_audit_queue_url" {
   value = module.job_reporting.audit_queue_url
 }
+
+output "ops_alerts_topic_arn" {
+  value = module.operations_alarms.topic_arn
+}
+
+output "ops_alerts_queue_url" {
+  value = module.operations_alarms.alert_queue_url
+}
+
+output "alarm_names" {
+  value = module.operations_alarms.alarm_names
+}
