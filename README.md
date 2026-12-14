@@ -19,7 +19,7 @@ S3 incoming/*.csv ─► SQS file-events ─► Lambda csv-converter (container,
 ## Start here
 1. [docs/architecture.md](docs/architecture.md) — the system on one page, with diagrams
 2. [docs/requirements.md](docs/requirements.md) — what it must do; [docs/traceability.md](docs/traceability.md) — what proves it
-3. [docs/handover.md](docs/handover.md) — making a change, going to real AWS, known limitations, backlog
+3. [docs/handover.md](docs/handover.md) — making a change, going to real AWS, known limitations, backlog; [docs/aws-rollout-plan.md](docs/aws-rollout-plan.md) — the plan for real AWS
 4. [docs/adr](docs/adr) — why each decision was made (16 ADRs)
 5. [docs/runbook.md](docs/runbook.md) — setting up, operating and troubleshooting
 

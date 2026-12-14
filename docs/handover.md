@@ -35,7 +35,8 @@ Rules that are easy to break (each one has bitten this project; CLAUDE.md lists 
 - Never commit secrets: they live in `platform/.env` and `*.auto.tfvars` (both git-ignored).
 
 ## Going to real AWS
-`infra/envs/aws` is validated and tested in every CI build but has **never been applied**. Before the first apply:
+`infra/envs/aws` is validated and tested in every CI build but has **never been applied**. The full plan, with the
+decisions it needs, is in [aws-rollout-plan.md](aws-rollout-plan.md). In short, before the first apply:
 1. **Account and access:** a deployment role for CD (not personal keys); decide the region (`var.region`).
 2. **Bootstrap:** `infra/bootstrap` with `-var env=dev` and no `aws_endpoint` creates the state bucket
    (`dev-acme-tfstate`) and the ECR repository; `envs/aws/backend.tf` already points at that bucket.
