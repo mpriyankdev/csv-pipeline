@@ -23,6 +23,10 @@ output "environment" {
   value       = aws_lambda_function.this.environment[0].variables
 }
 
+output "tags" {
+  value = aws_lambda_function.this.tags
+}
+
 output "timeout_seconds" {
   value = aws_lambda_function.this.timeout
 }

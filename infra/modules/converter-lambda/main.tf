@@ -100,6 +100,9 @@ resource "aws_lambda_function" "this" {
     )
   }
 
+  # Which release runs here (NFR6): read by people ("what's deployed?") and by CD (what to roll back to).
+  tags = var.tags
+
   depends_on = [aws_cloudwatch_log_group.this, aws_iam_role_policy.this]
 }
 

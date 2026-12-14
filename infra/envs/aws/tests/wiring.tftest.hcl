@@ -93,3 +93,27 @@ run "latest_is_never_a_valid_tag" {
   expect_failures = [var.image_tag]
 }
 
+
+run "the_function_records_its_release" {
+  command = apply
+
+  variables {
+    app_version = "0.1.42"
+    app_git_sha = "0a9603c0adf0f8239971f30654f7031757edeb39"
+  }
+
+  assert {
+    condition = (module.converter_lambda.tags["app.version"] == "0.1.42"
+    && module.converter_lambda.tags["app.git-sha"] == "0a9603c0adf0f8239971f30654f7031757edeb39")
+    error_message = "The function must carry the release it runs (NFR6; CD reads it to roll back)."
+  }
+}
+
+run "an_unknown_release_is_marked_as_such" {
+  command = apply
+
+  assert {
+    condition     = module.converter_lambda.tags["app.version"] == "unknown"
+    error_message = "Without a release (e.g. deploy from a laptop without version), the tag must say so."
+  }
+}

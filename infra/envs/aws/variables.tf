@@ -19,6 +19,18 @@ variable "image_tag" {
   }
 }
 
+variable "app_version" {
+  description = "Release version deployed (CD: from Artifactory). Becomes the Lambda tag app.version."
+  type        = string
+  default     = "unknown"
+}
+
+variable "app_git_sha" {
+  description = "Commit the release was built from. Becomes the Lambda tag app.git-sha."
+  type        = string
+  default     = "unknown"
+}
+
 variable "lambda_memory_mb" {
   type    = number
   default = 1024

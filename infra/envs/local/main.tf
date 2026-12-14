@@ -99,6 +99,11 @@ module "converter_lambda" {
   jobs_table_arn       = module.job_reporting.table_arn
   results_topic_arn    = module.job_reporting.topic_arn
 
+  tags = {
+    "app.version" = var.app_version
+    "app.git-sha" = var.app_git_sha
+  }
+
   # Floci only: point the SDK at the emulator from inside the Lambda container.
   extra_environment = var.lambda_aws_endpoint == null ? {} : {
     AWS_ENDPOINT_URL = var.lambda_aws_endpoint

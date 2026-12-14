@@ -59,6 +59,12 @@ variable "extra_environment" {
   default     = {}
 }
 
+variable "tags" {
+  description = "Tags for the function, e.g. the release it runs (app.version, app.git-sha)."
+  type        = map(string)
+  default     = {}
+}
+
 variable "max_concurrency" {
   description = "Maximum concurrent invocations from the file-events queue (2-1000). Bounds load on DynamoDB/S3."
   type        = number
