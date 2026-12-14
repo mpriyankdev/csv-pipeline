@@ -134,3 +134,13 @@ run "alarms_watch_this_environment" {
     error_message = "Locally the ops alerts go to an SQS queue, so the smoke test can see them."
   }
 }
+
+run "sized_for_one_gigabyte_files" {
+  command = plan
+
+  assert {
+    # NFR1, measured in Phase 9 (ADR 0016): 1 GB of minimal rows needs ~760 MiB and ~36 s on a full core.
+    condition     = var.lambda_memory_mb >= 2048 && var.lambda_timeout_seconds >= 180
+    error_message = "NFR1 sizing: at least 2048 MB (memory and CPU) and a 180 s timeout for 1 GB files (ADR 0016)."
+  }
+}

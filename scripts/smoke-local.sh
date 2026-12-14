@@ -66,18 +66,22 @@ same_as_golden() { # <bucket> <key> <golden file>
 find_key() { # <bucket> <prefix> <suffix> -> the single key under prefix ending in suffix
   aws s3api list-objects-v2 --bucket "$1" --prefix "$2" --query "Contents[?ends_with(Key, '$3')].Key | [0]" --output text
 }
+receive_batch() { # <queue url> -> up to 10 messages, one "<receipt handle><TAB><body>" line each
+  # Up to 10 per call: these queues also hold messages from other runs (large-file tests, alarm OKs) that
+  # nobody consumes. Taking one at a time, a few of those were enough to hide ours (Phase 9).
+  aws sqs receive-message --queue-url "$1" --max-number-of-messages 10 --wait-time-seconds 1 \
+    --visibility-timeout 5 --query 'Messages[].[ReceiptHandle,Body]' --output text | tr -d '\r' | grep -v '^None$' || true
+}
+
 take_event() { # <job id> -> status of this job's event in results-audit (consumed), or "" if none arrives
-  local pattern='\"jobId\":\"'"$1"'\"' msg handle body
-  for _ in $(seq 1 10); do
-    msg="$(aws sqs receive-message --queue-url "$AUDIT" --max-number-of-messages 1 --wait-time-seconds 1 \
-      --visibility-timeout 3 --query 'Messages[0].[ReceiptHandle,Body]' --output text)"
-    [ -z "$msg" ] || [ "$msg" = "None" ] && continue
-    handle="${msg%%$'\t'*}"; body="${msg#*$'\t'}"
-    if grep -qF "$pattern" <<<"$body"; then
+  local pattern='\"jobId\":\"'"$1"'\"' handle body
+  for _ in $(seq 1 20); do
+    while IFS=$'\t' read -r handle body; do
+      [ -n "$handle" ] && grep -qF "$pattern" <<<"$body" || continue # someone else's: visible again in 5 s
       aws sqs delete-message --queue-url "$AUDIT" --receipt-handle "$handle"
       grep -o '"Value" *: *"[A-Z_]*"' <<<"$body" | head -1 | grep -o '[A-Z_]*"$' | tr -d '"'
       return
-    fi # someone else's event: it becomes visible again after 3 s
+    done < <(receive_batch "$AUDIT")
   done
 }
 
@@ -131,17 +135,16 @@ ok "failed/ copy + $(basename "$ERROR_FILE"): $(grep -o '"reason" *: *"[^"]*' "$
 ok "FAILED event in results-audit"
 
 take_alarm() { # -> "fresh" if an ALARM notification for FAILED_ALARM newer than this run arrives (consumed)
-  local msg handle body changed
-  for _ in $(seq 1 10); do
-    msg="$(aws sqs receive-message --queue-url "$OPS" --max-number-of-messages 1 --wait-time-seconds 1 \
-      --visibility-timeout 3 --query 'Messages[0].[ReceiptHandle,Body]' --output text)"
-    [ -z "$msg" ] || [ "$msg" = "None" ] && continue
-    handle="${msg%%$'\t'*}"; body="${msg#*$'\t'}"
-    # The alarm's JSON is a string inside the SNS envelope, so its quotes arrive escaped: \"AlarmName\":\"...\"
-    grep -qF "\\\"AlarmName\\\":\\\"$FAILED_ALARM\\\"" <<<"$body" && grep -qF '\"NewStateValue\":\"ALARM\"' <<<"$body" || continue
-    aws sqs delete-message --queue-url "$OPS" --receipt-handle "$handle" # ours, stale or fresh: consumed
-    changed="$(grep -o '\\"StateChangeTime\\":\\"[0-9T:-]*' <<<"$body" | grep -o '[0-9][0-9T:-]*$')"
-    [[ "$changed" > "$STARTED_AT" || "$changed" == "$STARTED_AT" ]] && { echo fresh; return; }
+  local handle body changed
+  for _ in $(seq 1 20); do
+    while IFS=$'\t' read -r handle body; do
+      [ -n "$handle" ] || continue
+      # The alarm's JSON is a string inside the SNS envelope, so its quotes arrive escaped: \"AlarmName\":\"...\"
+      grep -qF "\\\"AlarmName\\\":\\\"$FAILED_ALARM\\\"" <<<"$body" && grep -qF '\"NewStateValue\":\"ALARM\"' <<<"$body" || continue
+      aws sqs delete-message --queue-url "$OPS" --receipt-handle "$handle" # ours, stale or fresh: consumed
+      changed="$(grep -o '\\"StateChangeTime\\":\\"[0-9T:-]*' <<<"$body" | grep -o '[0-9][0-9T:-]*$')"
+      [[ "$changed" > "$STARTED_AT" || "$changed" == "$STARTED_AT" ]] && { echo fresh; return; }
+    done < <(receive_batch "$OPS")
   done
 }
 

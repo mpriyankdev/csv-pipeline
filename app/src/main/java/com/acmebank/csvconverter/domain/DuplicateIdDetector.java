@@ -33,7 +33,12 @@ final class DuplicateIdDetector {
         return h ^ (h >>> 31);
     }
 
-    /** Minimal open-addressing set of longs (linear probing, power-of-two table, max load 0.5). */
+    /**
+     * Minimal open-addressing set of longs (linear probing, power-of-two table, at most 3/4 full). Phase 9
+     * measured 1 GB: the table is the only part of memory that grows with the file. At 3/4 the worst case
+     * (~19 M ids in 1 GB of minimal rows) needs 2^25 slots = 256 MB (~384 MB while doubling); at 1/2 it needed
+     * 2^26, more than the 870 MiB heap of a 1024 MB function. Linear probing stays short at 3/4 full.
+     */
     static final class LongHashSet {
         private static final long EMPTY = 0L;
 
@@ -47,7 +52,7 @@ final class DuplicateIdDetector {
                 containsEmptyMarker = true;
                 return added;
             }
-            if ((size + 1) * 2 > table.length) {
+            if ((long) (size + 1) * 4 > (long) table.length * 3) {
                 grow();
             }
             boolean added = insert(table, value);

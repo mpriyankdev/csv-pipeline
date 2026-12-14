@@ -44,12 +44,15 @@ variable "app_git_sha" {
 }
 
 variable "lambda_memory_mb" {
-  type    = number
-  default = 1024
+  description = "Function memory. Lambda gives CPU in proportion (2048 MB ~ 1.2 vCPU). Sized for NFR1 (ADR 0016)."
+  type        = number
+  # Phase 9: 1 GB of the narrowest valid rows (17.6 M) peaked at 760 MiB and took 36 s with a full core.
+  default = 2048
 }
 
 variable "lambda_timeout_seconds" {
   description = "Function timeout. The queue visibility timeout is derived from it (6x)."
   type        = number
-  default     = 60
+  # ~4x the estimated AWS time of the worst 1 GB file (ADR 0016); lease 210 s, visibility 18 min.
+  default = 180
 }
