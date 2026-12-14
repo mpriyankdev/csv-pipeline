@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -47,12 +48,13 @@ public final class FileJobProcessor implements FileProcessor {
     private final JobStore jobs;
     private final ObjectStore objects;
     private final ResultPublisher publisher;
+    private final JobMetrics metrics;
     private final TransactionFileConverter converter;
     private final JsonMapper json;
     private final Clock clock;
     private final String outboundBucket;
 
-    public FileJobProcessor(JobStore jobs, ObjectStore objects, ResultPublisher publisher,
+    public FileJobProcessor(JobStore jobs, ObjectStore objects, ResultPublisher publisher, JobMetrics metrics,
                             TransactionFileConverter converter, JsonMapper json, Clock clock, String outboundBucket) {
         if (outboundBucket == null || outboundBucket.isBlank()) {
             throw new IllegalStateException("app.outbound-bucket (env OUTBOUND_BUCKET) must be set");
@@ -60,6 +62,7 @@ public final class FileJobProcessor implements FileProcessor {
         this.jobs = jobs;
         this.objects = objects;
         this.publisher = publisher;
+        this.metrics = metrics;
         this.converter = converter;
         this.json = json;
         this.clock = clock;
@@ -99,6 +102,7 @@ public final class FileJobProcessor implements FileProcessor {
     }
 
     private void processClaimed(IncomingFile file, OutputKeys keys, int attempt) {
+        Instant claimed = clock.instant();
         JobOutcome outcome;
         try {
             outcome = convertAndFile(file, keys);
@@ -111,9 +115,12 @@ public final class FileJobProcessor implements FileProcessor {
             releaseQuietly(file.id(), attempt, e);
             throw e;
         }
-        log.info("Converted {} (etag {}, attempt {}): status={} rows={} valid={} rejected={}{}", file.source(),
-                file.id().etag(), attempt, outcome.status(), outcome.rowsRead(), outcome.rowsValid(),
-                outcome.rowsRejected(), outcome.failureReason().map(r -> " reason=\"" + r + "\"").orElse(""));
+        Duration took = Duration.between(claimed, clock.instant());
+        log.info("Converted {} (etag {}, attempt {}): status={} rows={} valid={} rejected={} durationMs={}{}",
+                file.source(), file.id().etag(), attempt, outcome.status(), outcome.rowsRead(), outcome.rowsValid(),
+                outcome.rowsRejected(), took.toMillis(),
+                outcome.failureReason().map(r -> " reason=\"" + r + "\"").orElse(""));
+        recordQuietly(outcome, took);
         // From here the job is final: a failure below is retried through the AlreadyFinal path.
         notifyOnce(jobs.find(file.id()).orElseThrow());
         cleanUpSource(file);
@@ -204,6 +211,20 @@ public final class FileJobProcessor implements FileProcessor {
     private void cleanUpSource(IncomingFile file) {
         if (!objects.deleteIfUnchanged(file.source(), file.id().etag())) {
             log.info("Leaving {} in place: it now holds a newer upload (its own event processes it)", file.source());
+        }
+    }
+
+    /**
+     * Metrics are best effort (ADR 0015): once a job is complete, a failed PutMetricData must not make SQS
+     * redeliver the file. That would publish nothing new and cost a retry. The metric is lost; the job record and
+     * the "Converted" log line above still say what happened. Called once per completed attempt: a duplicate
+     * delivery (AlreadyFinal) is not new work and records nothing.
+     */
+    private void recordQuietly(JobOutcome outcome, Duration took) {
+        try {
+            metrics.record(outcome, took);
+        } catch (RuntimeException e) {
+            log.warn("Metrics not recorded ({}): the job itself is complete", e.toString());
         }
     }
 

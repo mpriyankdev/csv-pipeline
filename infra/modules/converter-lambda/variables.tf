@@ -75,3 +75,14 @@ variable "max_concurrency" {
     error_message = "SQS event source mappings accept a maximum_concurrency of 2 to 1000."
   }
 }
+
+variable "metrics_namespace" {
+  description = "CloudWatch namespace of the job metrics (NFR4). The function may publish metrics only here."
+  type        = string
+  default     = "AcmeBank/CsvConverter"
+
+  validation {
+    condition     = !startswith(var.metrics_namespace, "AWS/") && length(var.metrics_namespace) > 0
+    error_message = "The metrics namespace must not be empty or start with AWS/ (reserved for AWS services)."
+  }
+}

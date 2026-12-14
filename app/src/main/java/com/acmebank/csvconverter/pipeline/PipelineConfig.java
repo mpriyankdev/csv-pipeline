@@ -23,9 +23,9 @@ public class PipelineConfig {
     }
 
     @Bean
-    FileJobProcessor fileJobProcessor(JobStore jobs, ObjectStore objects, ResultPublisher publisher,
+    FileJobProcessor fileJobProcessor(JobStore jobs, ObjectStore objects, ResultPublisher publisher, JobMetrics metrics,
                                       TransactionFileConverter converter, JsonMapper json, Clock clock,
                                       @Value("${app.outbound-bucket}") String outboundBucket) {
-        return new FileJobProcessor(jobs, objects, publisher, converter, json, clock, outboundBucket);
+        return new FileJobProcessor(jobs, objects, publisher, metrics, converter, json, clock, outboundBucket);
     }
 }

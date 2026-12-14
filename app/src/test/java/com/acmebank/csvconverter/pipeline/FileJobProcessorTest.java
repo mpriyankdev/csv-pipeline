@@ -46,10 +46,12 @@ class FileJobProcessorTest {
     private final InMemoryObjectStore s3 = new InMemoryObjectStore();
     private final RecordingPublisher events = new RecordingPublisher();
     private final Faults faults = new Faults();
+    private final InMemoryJobMetrics metrics = new InMemoryJobMetrics();
     private final JsonMapper json = JsonMapper.builder().build();
     private final FileJobProcessor processor = new FileJobProcessor(
             faults.wrap(JobStore.class, jobStore), faults.wrap(ObjectStore.class, s3),
-            faults.wrap(ResultPublisher.class, events), new TransactionFileConverter(), json, clock, OUT);
+            faults.wrap(ResultPublisher.class, events), faults.wrap(JobMetrics.class, metrics),
+            new TransactionFileConverter(), json, clock, OUT);
 
     // ------------------------------------------------------------------ helpers
 
@@ -293,7 +295,7 @@ class FileJobProcessorTest {
         List<Arguments> cases = new ArrayList<>();
         for (String step : List.of("JobStore.claim", "ObjectStore.openIfUnchanged", "ObjectStore.upload",
                 "Upload.commit", "ObjectStore.copyIfUnchanged", "JobStore.complete", "ResultPublisher.publish",
-                "JobStore.markNotified", "ObjectStore.deleteIfUnchanged")) {
+                "JobStore.markNotified", "ObjectStore.deleteIfUnchanged", "JobMetrics.record")) {
             for (Failure failure : Failure.values()) {
                 cases.add(Arguments.of(step, failure));
             }
@@ -323,7 +325,9 @@ class FileJobProcessorTest {
             }
         }
 
-        assertThat(deliveries).isEqualTo(2);
+        // A metrics error is swallowed (best effort): the file is finished, so SQS has nothing to retry.
+        boolean swallowed = step.equals("JobMetrics.record") && failure == Failure.ERROR;
+        assertThat(deliveries).isEqualTo(swallowed ? 1 : 2);
         assertMixedFileFullyProcessed(file);
         // the only duplicate the design allows: killed between publishing and recording it (at least once)
         int expectedEvents = step.equals("JobStore.markNotified") ? 2 : 1;
@@ -332,6 +336,47 @@ class FileJobProcessorTest {
         if (failure == Failure.ERROR) {
             assertThat(s3.openUploads()).as("failed uploads are aborted, not left behind").isZero();
         }
+        // Metrics: at most once per file (a kill right before recording loses them; never counted twice)
+        assertThat(metrics.recorded()).hasSizeLessThanOrEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ metrics (NFR4, ADR 0015)
+
+    @Test
+    void aFinishedFileRecordsItsOutcomeAndHowLongItTookOnce() {
+        IncomingFile file = upload(golden("mixed/input.csv"));
+        faults.onceBefore("JobStore.complete", () -> clock.advance(Duration.ofMillis(2500)));
+
+        processor.process(file);
+        processor.process(file); // duplicate delivery: not new work
+
+        assertThat(metrics.recorded()).singleElement().satisfies(r -> {
+            assertThat(r.outcome()).isEqualTo(job(file).outcome().orElseThrow());
+            assertThat(r.duration()).isEqualTo(Duration.ofMillis(2500));
+        });
+    }
+
+    @Test
+    void aMetricsFailureDoesNotFailTheFile() {
+        IncomingFile file = upload(golden("mixed/input.csv"));
+        faults.crashBefore("JobMetrics.record");
+
+        processor.process(file); // no exception: SQS must not redeliver a finished file
+
+        assertMixedFileFullyProcessed(file);
+        assertThat(events.published()).hasSize(1);
+    }
+
+    @Test
+    void anAttemptThatFailsRecordsNothingTheRetryRecordsOnce() {
+        IncomingFile file = upload(golden("mixed/input.csv"));
+        faults.crashBefore("Upload.commit");
+        assertThatThrownBy(() -> processor.process(file)).isInstanceOf(IllegalStateException.class);
+        assertThat(metrics.recorded()).isEmpty();
+
+        processor.process(file);
+
+        assertThat(metrics.recorded()).hasSize(1);
     }
 
     // ------------------------------------------------------------------ logging context (NFR4)

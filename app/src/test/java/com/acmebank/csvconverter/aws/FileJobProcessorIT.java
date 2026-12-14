@@ -4,6 +4,7 @@ import com.acmebank.csvconverter.domain.TransactionFileConverter;
 import com.acmebank.csvconverter.pipeline.FileJobProcessor;
 import com.acmebank.csvconverter.pipeline.IncomingFile;
 import com.acmebank.csvconverter.pipeline.JobId;
+import com.acmebank.csvconverter.pipeline.JobMetrics;
 import com.acmebank.csvconverter.pipeline.JobRecord;
 import com.acmebank.csvconverter.pipeline.JobStatus;
 import org.junit.jupiter.api.BeforeAll;
@@ -13,6 +14,8 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.BillingMode;
 import software.amazon.awssdk.services.dynamodb.model.KeyType;
 import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
+import software.amazon.awssdk.services.cloudwatch.model.Datapoint;
+import software.amazon.awssdk.services.cloudwatch.model.Statistic;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.sns.SnsClient;
@@ -36,6 +39,8 @@ class FileJobProcessorIT {
     private static S3Client s3;
     private static DynamoDbJobStore jobs;
     private static FileJobProcessor processor;
+    private static final String METRICS_NAMESPACE = "IT/Lifecycle";
+    private static final String FUNCTION = "it-lifecycle-" + UUID.randomUUID();
 
     @BeforeAll
     static void setUp() {
@@ -53,7 +58,7 @@ class FileJobProcessorIT {
         JsonMapper json = JsonMapper.builder().build();
         jobs = new DynamoDbJobStore(dynamo, TABLE, Duration.ofSeconds(90), Clock.systemUTC());
         processor = new FileJobProcessor(jobs, new S3ObjectStore(s3), new SnsResultPublisher(sns, topicArn, json),
-                new TransactionFileConverter(), json, Clock.systemUTC(), OUT);
+                new CloudWatchJobMetrics(FlociContainer.cloudWatch(), METRICS_NAMESPACE, FUNCTION), new TransactionFileConverter(), json, Clock.systemUTC(), OUT);
     }
 
     private static byte[] golden(String path) throws IOException {
@@ -85,6 +90,18 @@ class FileJobProcessorIT {
         assertThat(job.status()).isEqualTo(JobStatus.PARTIALLY_SUCCEEDED);
         assertThat(job.attempt()).isEqualTo(1);
         assertThat(job.notified()).isTrue();
+        // Two deliveries, one finished file: the duplicate is not new work.
+        assertThat(metricSum(JobMetrics.FILES_PROCESSED)).isEqualTo(1);
+        assertThat(metricSum(JobMetrics.ROWS_REJECTED)).isEqualTo(job.outcome().orElseThrow().rowsRejected());
+    }
+
+    private static double metricSum(String metricName) {
+        Instant now = Instant.now();
+        return FlociContainer.cloudWatch().getMetricStatistics(b -> b.namespace(METRICS_NAMESPACE).metricName(metricName)
+                        .dimensions(d -> d.name(CloudWatchJobMetrics.FUNCTION_NAME_DIMENSION).value(FUNCTION))
+                        .startTime(now.minusSeconds(600)).endTime(now.plusSeconds(300)).period(60)
+                        .statistics(Statistic.SUM))
+                .datapoints().stream().mapToDouble(Datapoint::sum).sum();
     }
 
     /** A multi-part ledger (> 8 MiB) through the real streaming upload. */

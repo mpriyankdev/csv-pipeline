@@ -73,6 +73,17 @@ resource "aws_iam_role_policy" "this" {
         Effect   = "Allow"
         Action   = ["sns:Publish"]
         Resource = var.results_topic_arn
+      },
+      {
+        # PutMetricData has no resource-level permissions: AWS only accepts "*". The namespace condition is how
+        # it is narrowed: the function can write metrics only into its own namespace (ADR 0015).
+        Sid      = "PublishMetrics"
+        Effect   = "Allow"
+        Action   = ["cloudwatch:PutMetricData"]
+        Resource = "*"
+        Condition = {
+          StringEquals = { "cloudwatch:namespace" = var.metrics_namespace }
+        }
       }
     ]
   })
@@ -95,6 +106,8 @@ resource "aws_lambda_function" "this" {
         JOBS_TABLE        = var.jobs_table_name
         RESULTS_TOPIC_ARN = var.results_topic_arn
         JOB_LEASE_SECONDS = tostring(local.job_lease_seconds)
+        # The same value as the IAM condition on cloudwatch:namespace: code and permission cannot drift apart.
+        METRICS_NAMESPACE = var.metrics_namespace
         # JSON (ECS) logs with jobId/objectKey/attempt/messageId fields (NFR4, ADR 0015); read by Spring Boot
         # as logging.structured.format.console. Tests and laptop runs stay plain text.
         LOGGING_STRUCTURED_FORMAT_CONSOLE = "ecs"

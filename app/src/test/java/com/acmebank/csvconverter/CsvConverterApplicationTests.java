@@ -9,6 +9,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.cloud.function.context.FunctionCatalog;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import software.amazon.awssdk.services.cloudwatch.CloudWatchClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.sns.SnsClient;
@@ -24,7 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = {
         "app.outbound-bucket=test-outbound",
         "app.jobs-table=test-jobs",
-        "app.results-topic-arn=arn:aws:sns:us-east-1:000000000000:test-results"})
+        "app.results-topic-arn=arn:aws:sns:us-east-1:000000000000:test-results",
+        "app.metrics-namespace=Test/CsvConverter"})
 class CsvConverterApplicationTests {
 
     @MockitoBean
@@ -35,6 +37,9 @@ class CsvConverterApplicationTests {
 
     @MockitoBean
     SnsClient sns;
+
+    @MockitoBean
+    CloudWatchClient cloudWatch;
 
     @Autowired
     FunctionCatalog catalog;

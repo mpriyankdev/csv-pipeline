@@ -44,12 +44,26 @@ run "iam_policy_is_least_privilege" {
   }
 
   assert {
+    # One exception: PutMetricData has no resource-level permissions (AWS accepts only "*"). It is allowed
+    # only alone in its statement and only with a namespace condition (asserted below).
     condition = alltrue(flatten([
       for s in jsondecode(aws_iam_role_policy.this.policy).Statement : [
-        for r in flatten([s.Resource]) : r != "*"
+        for r in flatten([s.Resource]) : r != "*" || (
+          toset(flatten([s.Action])) == toset(["cloudwatch:PutMetricData"]) &&
+          try(s.Condition.StringEquals["cloudwatch:namespace"], "") != ""
+        )
       ]
     ]))
-    error_message = "No statement may apply to all resources (\"*\")."
+    error_message = "No statement may apply to all resources (\"*\"), except PutMetricData limited to a namespace."
+  }
+
+  assert {
+    # The namespace the function may write to is the one it is told to write to.
+    condition = one([
+      for s in jsondecode(aws_iam_role_policy.this.policy).Statement : s.Condition.StringEquals["cloudwatch:namespace"]
+      if contains(flatten([s.Action]), "cloudwatch:PutMetricData")
+    ]) == aws_lambda_function.this.environment[0].variables.METRICS_NAMESPACE
+    error_message = "The PutMetricData namespace condition must equal the function's METRICS_NAMESPACE."
   }
 
   assert {
@@ -60,6 +74,7 @@ run "iam_policy_is_least_privilege" {
       "s3:GetObject", "s3:DeleteObject", "s3:PutObject", "s3:AbortMultipartUpload",
       "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem",
       "sns:Publish",
+      "cloudwatch:PutMetricData",
     ])
     error_message = "The Lambda's actions differ from the reviewed list (NFR8)."
   }
@@ -138,4 +153,14 @@ run "logs_are_structured_json" {
     condition     = aws_lambda_function.this.environment[0].variables.LOGGING_STRUCTURED_FORMAT_CONSOLE == "ecs"
     error_message = "The function must log JSON (ECS) so Logs Insights can filter on jobId (NFR4, ADR 0015)."
   }
+}
+
+run "rejects_an_aws_metrics_namespace" {
+  command = plan
+
+  variables {
+    metrics_namespace = "AWS/Lambda"
+  }
+
+  expect_failures = [var.metrics_namespace]
 }

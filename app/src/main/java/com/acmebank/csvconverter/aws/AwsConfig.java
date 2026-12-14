@@ -1,5 +1,6 @@
 package com.acmebank.csvconverter.aws;
 
+import com.acmebank.csvconverter.pipeline.JobMetrics;
 import com.acmebank.csvconverter.pipeline.JobStore;
 import com.acmebank.csvconverter.pipeline.ObjectStore;
 import com.acmebank.csvconverter.pipeline.ResultPublisher;
@@ -7,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
+import software.amazon.awssdk.services.cloudwatch.CloudWatchClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.sns.SnsClient;
@@ -38,6 +40,11 @@ public class AwsConfig {
         return SnsClient.builder().httpClient(UrlConnectionHttpClient.create()).build();
     }
 
+    @Bean(destroyMethod = "close")
+    CloudWatchClient cloudWatchClient() {
+        return CloudWatchClient.builder().httpClient(UrlConnectionHttpClient.create()).build();
+    }
+
     @Bean
     ObjectStore objectStore(S3Client s3) {
         return new S3ObjectStore(s3);
@@ -54,6 +61,13 @@ public class AwsConfig {
     ResultPublisher resultPublisher(SnsClient sns, @Value("${app.results-topic-arn}") String topicArn,
                                     JsonMapper json) {
         return new SnsResultPublisher(sns, required(topicArn, "app.results-topic-arn (env RESULTS_TOPIC_ARN)"), json);
+    }
+
+    @Bean
+    JobMetrics jobMetrics(CloudWatchClient cloudWatch, @Value("${app.metrics-namespace}") String namespace,
+                          @Value("${app.function-name}") String functionName) {
+        return new CloudWatchJobMetrics(cloudWatch, required(namespace, "app.metrics-namespace (env METRICS_NAMESPACE)"),
+                functionName);
     }
 
     private static String required(String value, String name) {
