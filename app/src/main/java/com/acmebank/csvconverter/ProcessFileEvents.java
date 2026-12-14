@@ -7,6 +7,7 @@ import com.amazonaws.services.lambda.runtime.events.SQSBatchResponse;
 import com.amazonaws.services.lambda.runtime.events.SQSEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ import java.util.function.Function;
 public class ProcessFileEvents implements Function<SQSEvent, SQSBatchResponse> {
 
     private static final Logger log = LoggerFactory.getLogger(ProcessFileEvents.class);
+    static final String MDC_MESSAGE_ID = "messageId";
 
     private final S3EventParser parser;
     private final FileProcessor processor;
@@ -37,7 +39,8 @@ public class ProcessFileEvents implements Function<SQSEvent, SQSBatchResponse> {
     public SQSBatchResponse apply(SQSEvent event) {
         List<SQSBatchResponse.BatchItemFailure> failures = new ArrayList<>();
         for (SQSEvent.SQSMessage message : event.getRecords()) {
-            try {
+            // One delivery of one notification: tells retries of the same file apart in the logs (NFR4).
+            try (var messageId = MDC.putCloseable(MDC_MESSAGE_ID, message.getMessageId())) {
                 var objects = parser.parse(message.getBody());
                 if (objects.isEmpty()) {
                     log.info("Message {}: no new objects (e.g. s3:TestEvent), nothing to do", message.getMessageId());

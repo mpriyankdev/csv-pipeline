@@ -7,6 +7,7 @@ import com.acmebank.csvconverter.pipeline.JobOutcome.Outputs;
 import com.acmebank.csvconverter.s3.S3ObjectRef;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -65,8 +66,21 @@ public final class FileJobProcessor implements FileProcessor {
         this.outboundBucket = outboundBucket;
     }
 
+    /** Logging context keys (NFR4): every line logged while a file is processed carries them. */
+    static final String MDC_JOB_ID = "jobId";
+    static final String MDC_OBJECT_KEY = "objectKey";
+    static final String MDC_ATTEMPT = "attempt";
+
     @Override
     public void process(IncomingFile file) {
+        // Removed again on every exit (also exceptions): a warm Lambda reuses this thread for the next file.
+        try (var jobId = MDC.putCloseable(MDC_JOB_ID, file.id().value());
+             var objectKey = MDC.putCloseable(MDC_OBJECT_KEY, file.id().key())) {
+            processWithContext(file);
+        }
+    }
+
+    private void processWithContext(IncomingFile file) {
         Optional<OutputKeys> keys = OutputKeys.forIncoming(file);
         if (keys.isEmpty()) {
             // Not ours (the S3 notification filter should prevent this). Retrying would not help: skip.
@@ -74,7 +88,11 @@ public final class FileJobProcessor implements FileProcessor {
             return;
         }
         switch (jobs.claim(file.id())) {
-            case ClaimResult.Claimed(int attempt) -> processClaimed(file, keys.get(), attempt);
+            case ClaimResult.Claimed(int attempt) -> {
+                try (var a = MDC.putCloseable(MDC_ATTEMPT, Integer.toString(attempt))) {
+                    processClaimed(file, keys.get(), attempt);
+                }
+            }
             case ClaimResult.AlreadyFinal(JobRecord done) -> finishDuplicate(file, done);
             case ClaimResult.InProgressElsewhere(Instant leaseUntil) -> throw new RetryLaterException(file.id(), leaseUntil);
         }

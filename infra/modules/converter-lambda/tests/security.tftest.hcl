@@ -130,3 +130,12 @@ run "rejects_an_invalid_concurrency" {
 
   expect_failures = [var.max_concurrency]
 }
+
+run "logs_are_structured_json" {
+  command = apply
+
+  assert {
+    condition     = aws_lambda_function.this.environment[0].variables.LOGGING_STRUCTURED_FORMAT_CONSOLE == "ecs"
+    error_message = "The function must log JSON (ECS) so Logs Insights can filter on jobId (NFR4, ADR 0015)."
+  }
+}

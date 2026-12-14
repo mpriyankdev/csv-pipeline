@@ -95,6 +95,9 @@ resource "aws_lambda_function" "this" {
         JOBS_TABLE        = var.jobs_table_name
         RESULTS_TOPIC_ARN = var.results_topic_arn
         JOB_LEASE_SECONDS = tostring(local.job_lease_seconds)
+        # JSON (ECS) logs with jobId/objectKey/attempt/messageId fields (NFR4, ADR 0015); read by Spring Boot
+        # as logging.structured.format.console. Tests and laptop runs stay plain text.
+        LOGGING_STRUCTURED_FORMAT_CONSOLE = "ecs"
       },
       var.extra_environment
     )

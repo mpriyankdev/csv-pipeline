@@ -52,6 +52,13 @@ class CsvConverterApplicationTests {
     }
 
     @Test
+    void theWholeSqsEventIsNotLogged() {
+        // AWSLambdaUtils logs "Received: {whole event}" at INFO on every invocation (application.properties).
+        assertThat(org.slf4j.LoggerFactory.getLogger("org.springframework.cloud.function.adapter.aws.AWSLambdaUtils")
+                .isInfoEnabled()).isFalse();
+    }
+
+    @Test
     void theJobLifecycleIsTheFileProcessor() {
         assertThat(context.getBeansOfType(com.acmebank.csvconverter.pipeline.FileProcessor.class).values())
                 .singleElement().isInstanceOf(FileJobProcessor.class);

@@ -2,10 +2,15 @@ package com.acmebank.csvconverter.pipeline;
 
 import com.acmebank.csvconverter.domain.TransactionFileConverter;
 import com.acmebank.csvconverter.s3.S3ObjectRef;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -327,5 +332,46 @@ class FileJobProcessorTest {
         if (failure == Failure.ERROR) {
             assertThat(s3.openUploads()).as("failed uploads are aborted, not left behind").isZero();
         }
+    }
+
+    // ------------------------------------------------------------------ logging context (NFR4)
+
+    /** Records what FileJobProcessor logs, including each line's MDC (the JSON fields in production). */
+    private ListAppender<ILoggingEvent> captureLogs() {
+        Logger logger = (Logger) LoggerFactory.getLogger(FileJobProcessor.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        return appender;
+    }
+
+    @Test
+    void everyLineAboutAFileCarriesItsJobIdObjectKeyAndAttempt() {
+        IncomingFile file = upload(golden("mixed/input.csv"));
+        ListAppender<ILoggingEvent> logs = captureLogs();
+        try {
+            processor.process(file);
+        } finally {
+            ((Logger) LoggerFactory.getLogger(FileJobProcessor.class)).detachAppender(logs);
+        }
+
+        ILoggingEvent converted = logs.list.stream()
+                .filter(e -> e.getFormattedMessage().startsWith("Converted ")).findFirst().orElseThrow();
+        assertThat(converted.getMDCPropertyMap())
+                .containsEntry("jobId", file.id().value())
+                .containsEntry("objectKey", KEY)
+                .containsEntry("attempt", "1");
+        assertThat(MDC.getCopyOfContextMap()).as("context removed after the file").isNullOrEmpty();
+    }
+
+    @Test
+    void theLoggingContextIsRemovedEvenWhenTheFileFails() {
+        IncomingFile file = upload(golden("mixed/input.csv"));
+        faults.crashBefore("Upload.commit");
+
+        assertThatThrownBy(() -> processor.process(file)).isInstanceOf(RuntimeException.class);
+
+        // Otherwise the next file on this warm Lambda would be logged under this file's jobId.
+        assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
     }
 }
