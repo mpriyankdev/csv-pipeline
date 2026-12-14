@@ -56,6 +56,11 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   releases must stay deployable). Lambda tags `app.version`/`app.git-sha` say what runs. Trivy image gate
   before push: fixable CRITICAL blocks, HIGH -> UNSTABLE, rollbacks report only. Smoke fail (exit 3) ->
   automatic rollback to the previous *release* (never to a SNAPSHOT). No `dnf upgrade`: bump the base digest.
+- Observability (ADR 0015): JSON logs switched on by the Lambda env (`LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`),
+  plain text in tests. Metrics via `PutMetricData` (not EMF: Floci ignores EMF), best effort, once per finished
+  file, zeros sent, single dimension `FunctionName`. The only IAM `"*"` resource is `cloudwatch:PutMetricData`
+  with a `cloudwatch:namespace` condition equal to `METRICS_NAMESPACE`. Alarms live in module
+  `operations-alarms`, notify on ALARM and OK; subscribers per env (local SQS `ops-alerts`, AWS `alert_emails`).
 - Source code is hosted on GitHub.
 
 ## Environment gotchas (learned the hard way)
@@ -101,6 +106,17 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - In Jenkins, `docker push/login` use `localhost:4566` (host daemon via the socket), `aws`/`tofu` use `floci:4566`.
 - The AWS CLI prints `None` for a missing tag/value: normalise it before using it.
 - A broken deployment burns SQS retries of in-flight messages; after rollback tests, check `file-events-dlq`.
+- Logback is initialised once per JVM by the first cached Spring test context: a second `@SpringBootTest` with
+  other `logging.*` properties silently keeps the old setup (order-dependent tests). Test log formats on Spring
+  Boot's `StructuredLogEncoder` with a private `LoggerContext` instead.
+- AWS SDK 2.60 CloudWatch speaks Smithy RPCv2 CBOR (not Query); Floci supports it. Floci evaluates alarms
+  (~1 min) and notifies SNS, produces `AWS/SQS` metrics but no `AWS/Lambda` metrics.
+- Only `*.auto.tfvars` is git-ignored: personal values (alert emails) go there, never in a plain `*.tfvars`.
+- SQS `start-message-move-task` needs `--destination-arn` for messages that were put in the DLQ by hand
+  (otherwise "COMPLETED", 0 moved).
+- Waiting for an alarm in a smoke test: read its state BEFORE causing the event, and only count notifications
+  whose `StateChangeTime` is after the run started (the queue keeps old ones).
+- Long local runs that stall with ~0 CPU: probably the laptop sleeping; rerun before debugging.
 - Test CD changes with a temporary copy of `csv-pipeline-cd` (remote -> `git://git-wip/...`) and the WIP CI job
   with `RELEASE_LINE='0.0'` + `CD_JOB` pointed at it. `0.0.24`/`0.0.25` in Artifactory are such tests (0.0.25 is
   deliberately broken; `latest` never picks 0.0.x while 0.1.x exists).
@@ -123,7 +139,11 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - [x] Phase 7: CD (ADR 0014): push -> CI `0.1.24` -> CD deploy + smoke without clicks; refusals, image gate
   and automatic rollback each proven by breaking them; real CD of `0.1.25` UNSTABLE (30 fixable HIGH in the
   AWS base image, none in our jars) until the base digest is bumped
-- [ ] Phases 8–10: see `README.md`
+- [x] Phase 8: observability (ADR 0015): ECS JSON logs with jobId/objectKey/attempt/messageId + service.version;
+  `JobMetrics` port -> PutMetricData (5 metrics, contract-tested on Floci); `operations-alarms` module (DLQ,
+  Lambda errors, FilesFailed -> `ops-alerts`); smoke step 4 proves metric -> alarm -> notification; DLQ redrive
+  procedure tested
+- [ ] Phases 9–10: see `README.md`
 
 Platform setup (done 2026-12-13):
 - Artifactory user `jenkins-deployer` + permission `ci-deploy` exist and were verified (deploy 201,

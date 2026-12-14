@@ -153,7 +153,22 @@ A *corrected* file needs none of this: different content means a new job, so jus
 - Before `leaseUntil`, an invocation is working (or has just died). After it, the next delivery takes over as
   `attempt+1`.
 - If the message reached the DLQ instead (3 *errors*), the Lambda log shows the exception.
-- Once the cause is fixed, redrive the DLQ message. The lifecycle continues from wherever it stopped.
+- Once the cause is fixed, redrive the DLQ message (below). The lifecycle continues from wherever it stopped.
+
+**DLQ redrive** (alarm `csv-converter-dlq-not-empty`). First read why the messages failed: the Lambda log
+for their `messageId`, or `aws sqs receive-message --queue-url "$DLQ" --visibility-timeout 30` to see the body.
+Fix the cause, then move every DLQ message back to `file-events`:
+```bash
+DLQ=http://localhost:4566/000000000000/file-events-dlq
+aws sqs start-message-move-task \
+  --source-arn arn:aws:sqs:us-east-1:000000000000:file-events-dlq \
+  --destination-arn arn:aws:sqs:us-east-1:000000000000:file-events
+aws sqs list-message-move-tasks --source-arn arn:aws:sqs:us-east-1:000000000000:file-events-dlq  # COMPLETED, n moved
+```
+Always pass `--destination-arn`. Without it a message goes back to the queue it came from, and one that was
+put into the DLQ by hand came from nowhere: the task then "completes" having moved 0 messages. Redriving
+is safe: every lifecycle step is idempotent (ADR 0010), so a file that already finished is skipped. The alarm
+clears about one period after the DLQ is empty.
 
 **Tests.** `./mvnw verify` runs unit tests (`*Test`) and integration tests (`*IT`) against a Floci
 container started by Testcontainers, so Docker must be running (about 35 s). `-DskipITs` skips the ITs.
@@ -305,6 +320,55 @@ docker image inspect public.ecr.aws/lambda/java:25 --format '{{index .RepoDigest
 trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL public.ecr.aws/lambda/java:25
 ```
 If the new digest has fewer findings, put it in the `FROM` line of `app/Dockerfile` and push: CI → CD deploys it.
+
+## Phase 8 — Logs, metrics and alarms
+Design and reasons: ADR 0015.
+
+**Follow one file.** Every log line written while a file is processed carries `jobId`, `objectKey`,
+`attempt`, `messageId` and `service.version` (the release). Locally:
+```bash
+MSYS_NO_PATHCONV=1 aws logs tail /aws/lambda/csv-converter --since 1h --format short | cut -d' ' -f2- \
+  | grep '"objectKey":"incoming/partner-a/2026-12-13/my.csv"' | jq -c '{t: ."@timestamp", attempt, message}'
+```
+On AWS, in CloudWatch Logs Insights:
+```
+fields @timestamp, attempt, messageId, message
+| filter objectKey = "incoming/partner-a/2026-12-13/my.csv"
+| sort @timestamp
+```
+A file with several `messageId`s was delivered more than once; one with several `attempt`s was retried after
+a failure. The "Converted" line holds the result: status, row counts, `durationMs`.
+
+**Metrics** (namespace `AcmeBank/CsvConverter`, dimension `FunctionName=csv-converter`, one value per finished
+file): `FilesProcessed`, `FilesFailed`, `RowsProcessed`, `RowsRejected`, `DurationMs`.
+```bash
+aws cloudwatch get-metric-statistics --namespace AcmeBank/CsvConverter --metric-name RowsRejected \
+  --dimensions Name=FunctionName,Value=csv-converter --statistics Sum --period 3600 \
+  --start-time "$(date -u -d '-1 day' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)"
+```
+They are best effort: a lost value is possible, a double count is not. For exact figures, use the job table.
+`Metrics not recorded (...)` in the log means one was lost.
+
+**Alarms.** All three notify topic `ops-alerts` when they fire and when they clear. Locally the notifications
+land in the `ops-alerts` queue; on AWS they go to `alert_emails`. Set those in `infra/envs/aws/alerts.auto.tfvars`
+(`*.auto.tfvars` is git-ignored; a plain `*.tfvars` is not). Each address must confirm AWS's subscription
+email once.
+
+| Alarm | What happened | What to do |
+|---|---|---|
+| `csv-converter-files-failed` | a partner file ended FAILED (bad header, no valid rows) | `failed/` holds the file and its `.error.json`; contact the partner. The pipeline is fine. |
+| `csv-converter-dlq-not-empty` | messages failed 3 times: those files were not processed | find the cause (log, job record), fix it, then **DLQ redrive** (Phase 4 section) |
+| `csv-converter-errors` | the function crashed, timed out, ran out of memory or could not start | Lambda log; a recent deployment? see Phase 7 (roll back) |
+
+```bash
+aws cloudwatch describe-alarms --alarm-name-prefix csv-converter \
+  --query 'MetricAlarms[].[AlarmName,StateValue,StateUpdatedTimestamp]' --output table
+aws sqs receive-message --queue-url http://localhost:4566/000000000000/ops-alerts --max-number-of-messages 10
+```
+On Floci, the errors alarm never fires (Floci produces no `AWS/Lambda` metrics); `tofu test` covers it.
+The `ops-alerts` queue keeps 14 days of notifications; purge it whenever you like.
+The smoke test (step 4) expects `files-failed` to fire for its broken file. It needs up to about a minute.
+If the alarm is still firing from a run less than a minute earlier, the step says so rather than failing.
 
 ## Floci ECR — pushing an image by hand
 Floci runs with `FLOCI_SERVICES_ECR_URI_STYLE=path`, so one address works for push, pull and the Lambda `ImageUri`:

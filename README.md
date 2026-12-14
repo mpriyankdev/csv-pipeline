@@ -52,6 +52,6 @@ See [docs/runbook.md](docs/runbook.md) for the step-by-step setup and [docs/adr]
 - [x] 5 — Full infrastructure (modules, remote state, IAM, DLQ)
 - [x] 6 — CI pipeline → Artifactory
 - [x] 7 — CD pipeline → ECR + tofu + smoke test (image scan, automatic rollback)
-- [ ] 8 — Observability & reporting
+- [x] 8 — Observability & reporting (JSON logs, job metrics, alarms)
 - [ ] 9 — Hardening (1 GB file, poison messages, cold start)
 - [ ] 10 — Handover docs
