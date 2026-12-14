@@ -28,7 +28,8 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/login   # 200
 
 | Container | Purpose | Port(s) |
 |---|---|---|
-| `floci` | AWS emulator | 4566 API, 4500 console |
+| `floci` | AWS emulator | 4566 API |
+| `floci-aws-ui` | started *by Floci* on first use: web console (do not publish 4500 on `floci`) | 4500 |
 | `floci-aws-ecr-registry` | started *by Floci*: backing registry for ECR | 5100 |
 | `floci-aws-<fn>-*` | started *by Floci*: one per warm Lambda | – |
 | `artifactory` + `artifactory-db` | Maven repository (Artifactory 7 requires PostgreSQL) | 8082 UI/API, 8081 |

@@ -88,6 +88,8 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - Libraries close the streams they write to (Jackson's AUTO_CLOSE_TARGET): `Upload.stream().close()` must
   never abort an upload. A fake that differs from the real adapter hides bugs: extend the contract tests.
 - `mvn verify` needs Docker (Testcontainers starts Floci for `*IT`); `-DskipITs` without it.
+- Floci's web console is its own container (`floci-aws-ui`, binds host port 4500 from `FLOCI_SERVICES_UI_PORT`).
+  Never publish 4500 on the `floci` service too: the console then fails with "port is already allocated".
 - Floci emits no Lambda REPORT lines: use `docker stats` on the `floci-aws-csv-converter-*` container.
 - Floci enforces neither IAM nor resource policies (bucket/queue policies): only `tofu test` checks them.
 - Windows `aws.exe` prints CRLF: in bash loops over `--output text`, pipe through `tr -d '\r'`.

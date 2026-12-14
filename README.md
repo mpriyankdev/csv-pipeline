@@ -22,6 +22,7 @@ S3 incoming/*.csv ─► SQS file-events ─► Lambda csv-converter (container,
 3. [docs/handover.md](docs/handover.md) — making a change, going to real AWS, known limitations, backlog; [docs/aws-rollout-plan.md](docs/aws-rollout-plan.md) — the plan for real AWS
 4. [docs/adr](docs/adr) — why each decision was made (16 ADRs)
 5. [docs/runbook.md](docs/runbook.md) — setting up, operating and troubleshooting
+6. [docs/commands.md](docs/commands.md) — plain commands to inspect everything (AWS CLI, Docker Compose, OpenTofu, Jenkins, Artifactory)
 
 | Folder | What |
 |---|---|

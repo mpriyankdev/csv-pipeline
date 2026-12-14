@@ -15,11 +15,12 @@ services:
     restart: unless-stopped
     ports:
       - "4566:4566"                                  # AWS APIs
-      - "4500:4500"                                  # Floci web console
     environment:
       FLOCI_STORAGE_MODE: wal                        # persist every change before responding
       FLOCI_STORAGE_PERSISTENT_PATH: /app/data
       FLOCI_HOSTNAME: floci                          # URLs Floci returns use "floci" (resolvable on devnet)
+      # Web console: Floci starts it as its own container (floci-aws-ui) on this host port. Do NOT also publish
+      # 4500 on this service: Docker would reserve the port here and the console container could not bind it.
       FLOCI_SERVICES_UI_PORT: "4500"
       FLOCI_SERVICES_LAMBDA_DOCKER_NETWORK: devnet   # Lambda containers join devnet -> can call floci:4566
       FLOCI_SERVICES_ECR_DOCKER_NETWORK: devnet
