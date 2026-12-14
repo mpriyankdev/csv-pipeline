@@ -64,7 +64,8 @@ One command, from an empty Floci or as an update (about 2 minutes from empty):
 ```bash
 scripts/deploy-local.sh      # bootstrap (ECR) -> mvn clean verify -> image -> push -> tofu apply
 scripts/smoke-local.sh       # golden file -> golden outputs, archive, job record, event; duplicate skipped;
-                             # broken file -> failed/ + .error.json; unchanged DLQ -> PASS (about 40 s)
+                             # broken file -> failed/ + .error.json, files-failed alarm -> ops-alerts;
+                             # poison message -> DLQ; JVM settings line (JIT 4); DLQ unchanged -> PASS (1-2 min)
 ```
 What the deploy script does, step by step:
 
@@ -155,9 +156,17 @@ A *corrected* file needs none of this: different content means a new job, so jus
 - If the message reached the DLQ instead (3 *errors*), the Lambda log shows the exception.
 - Once the cause is fixed, redrive the DLQ message (below). The lifecycle continues from wherever it stopped.
 
-**DLQ redrive** (alarm `csv-converter-dlq-not-empty`). First read why the messages failed: the Lambda log
-for their `messageId`, or `aws sqs receive-message --queue-url "$DLQ" --visibility-timeout 30` to see the body.
-Fix the cause, then move every DLQ message back to `file-events`:
+**DLQ redrive** (alarm `csv-converter-dlq-not-empty`). The DLQ holds two kinds of messages:
+- **Poison messages** (ADR 0016): bodies that are not a readable S3 notification. The function sent them there at
+  once, with the attribute `poisonReason` (and `originalMessageId`). Retrying can never help: read them, find
+  out who sends such messages to `file-events`, then **delete** them. Never redrive them; they would come straight back.
+- **Failed 3 times** (no `poisonReason`): real files that hit an *error*. Read why: the Lambda log for their
+  `messageId`.
+```bash
+aws sqs receive-message --queue-url "$DLQ" --max-number-of-messages 10 --visibility-timeout 30 \
+  --message-attribute-names All --query 'Messages[].[MessageAttributes.poisonReason.StringValue, Body]'
+```
+Fix the cause, then move the (non-poison) DLQ messages back to `file-events`:
 ```bash
 DLQ=http://localhost:4566/000000000000/file-events-dlq
 aws sqs start-message-move-task \
@@ -357,7 +366,7 @@ email once.
 | Alarm | What happened | What to do |
 |---|---|---|
 | `csv-converter-files-failed` | a partner file ended FAILED (bad header, no valid rows) | `failed/` holds the file and its `.error.json`; contact the partner. The pipeline is fine. |
-| `csv-converter-dlq-not-empty` | messages failed 3 times: those files were not processed | find the cause (log, job record), fix it, then **DLQ redrive** (Phase 4 section) |
+| `csv-converter-dlq-not-empty` | a message failed 3 times (that file was not processed), or a poison message arrived | **DLQ redrive** (Phase 4 section): poison messages (`poisonReason`) are read and deleted, the others redriven once the cause is fixed |
 | `csv-converter-errors` | the function crashed, timed out, ran out of memory or could not start | Lambda log; a recent deployment? see Phase 7 (roll back) |
 
 ```bash
@@ -369,6 +378,51 @@ On Floci, the errors alarm never fires (Floci produces no `AWS/Lambda` metrics);
 The `ops-alerts` queue keeps 14 days of notifications; purge it whenever you like.
 The smoke test (step 4) expects `files-failed` to fire for its broken file. It needs up to about a minute.
 If the alarm is still firing from a run less than a minute earlier, the step says so rather than failing.
+
+## Phase 9 — Large files, poison messages, JVM, base image
+Design and reasons: ADR 0016.
+
+**Large-file check** (NFR1). Generates, uploads and waits for one file; run it after changes to parsing, the
+duplicate table, memory or JVM flags:
+```bash
+scripts/large-file-local.sh 1024                    # wide rows (~107 bytes): ~9.6 M rows
+ROW_STYLE=narrow scripts/large-file-local.sh 1024   # shortest valid rows: ~17.6 M rows, the worst case
+docker stats --no-stream $(docker ps -q --filter name=floci-aws-csv-converter)   # peak memory, while it runs
+```
+Reference at 2048 MB on Floci (laptop): narrow 1 GB in about 40 s, about 0.8 GiB peak; wide 1 GB in about
+30 s. The function is sized 2048 MB / 180 s in both environments (a `tofu test` run keeps it there).
+Much slower than that? Check the smoke test's step 6 line first (JIT level).
+
+**JVM settings.** One line per cold start says what the JVM really runs with:
+`JVM settings: JIT stops at level 4, max heap 1747 MiB, GC Copy+MarkSweepCompact, AOT cache /var/lang/app.aot`.
+Level 1 means the Lambda runtime's C1-only default is back (large files about 2.5x slower): the image lost
+`JAVA_TOOL_OPTIONS=-XX:+TieredCompilation`, or a new base image changed its bootstrap. Smoke step 6 fails then.
+Floci gets `AWS_LAMBDA_INITIALIZATION_TYPE=on-demand` from `envs/local`, so its JVM starts like on AWS.
+```bash
+MSYS_NO_PATHCONV=1 aws logs tail /aws/lambda/csv-converter --since 1h | grep -o 'JVM settings: [^"]*' | tail -1
+MSYS_NO_PATHCONV=1 aws logs tail /aws/lambda/csv-converter --since 1h | grep -o 'Started CsvConverterApplication[^"]*'
+```
+
+**Poison messages.** A message on `file-events` that is not a readable S3 notification goes straight to the DLQ
+with `poisonReason`, logged as `can never be processed, sent to the dead-letter queue`. The DLQ alarm fires.
+Read and delete it (DLQ redrive, Phase 4 section). If the DLQ is unreachable the log says
+`the dead-letter queue is unreachable: retried`, and the message takes the normal path (3 deliveries, then DLQ).
+
+**Base image check** (why CD is UNSTABLE). The Trivy gate reports fixable HIGH findings in the AWS base image's
+OS packages. We do not patch them in our image (no `dnf upgrade`, ADR 0014); we move to a newer digest once AWS
+ships the fixes. To check, inside Jenkins (it has Trivy and the Docker socket):
+```bash
+docker pull public.ecr.aws/lambda/java:25 && docker inspect --format '{{index .RepoDigests 0}}' public.ecr.aws/lambda/java:25
+docker exec jenkins trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
+  public.ecr.aws/lambda/java@sha256:<digest>
+```
+Fewer findings? Put the digest into `app/Dockerfile`, then deploy and smoke-test locally: step 6 shows whether
+the bootstrap still behaves as we rely on. Same findings? Keep the pinned digest: a new digest is a change with
+risk and no benefit. Checked 2026-12-14: the newest digest had the same 30 HIGH, same Java and bootstrap.
+
+**Floci does not enforce the function timeout.** An invocation that runs too long is not stopped and logs no
+"Task timed out"; only the job lease and SQS redelivery end it. Timeouts can only be reasoned about locally,
+not observed.
 
 ## Floci ECR — pushing an image by hand
 Floci runs with `FLOCI_SERVICES_ECR_URI_STYLE=path`, so one address works for push, pull and the Lambda `ImageUri`:

@@ -20,3 +20,4 @@ They are immutable — if a decision changes, write a new ADR that supersedes th
 | [0013](0013-ci-pipeline.md) | CI pipeline: gates, versioning and publishing | Accepted |
 | [0014](0014-cd-pipeline.md) | CD pipeline: deploying releases, image gate and rollback | Accepted |
 | [0015](0015-observability-logs-metrics-alarms.md) | Observability: structured logs, job metrics and operations alarms | Accepted |
+| [0016](0016-hardening-large-files-poison-messages-jvm.md) | Hardening: 1 GB files, poison messages, JVM settings, base image | Accepted |

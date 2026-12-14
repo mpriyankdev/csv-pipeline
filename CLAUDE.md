@@ -61,6 +61,11 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   file, zeros sent, single dimension `FunctionName`. The only IAM `"*"` resource is `cloudwatch:PutMetricData`
   with a `cloudwatch:namespace` condition equal to `METRICS_NAMESPACE`. Alarms live in module
   `operations-alarms`, notify on ALARM and OK; subscribers per env (local SQS `ops-alerts`, AWS `alert_emails`).
+- Hardening (ADR 0016): duplicate table grows at 3/4 full; function 2048 MB / 180 s (tofu test). Unreadable SQS
+  bodies (`UnreadableMessageException`) go straight to the DLQ via the `DeadLetters` port with `poisonReason`;
+  everything else is retried. IAM `sqs:SendMessage` on the DLQ only. Dockerfile `JAVA_TOOL_OPTIONS=
+  -XX:+TieredCompilation` (full JIT, not Lambda's C1-only default); smoke step 6 checks the logged JVM settings.
+  Base digest only bumped when it brings fixes (runbook: base image check).
 - Source code is hosted on GitHub.
 
 ## Environment gotchas (learned the hard way)
@@ -120,6 +125,17 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - Test CD changes with a temporary copy of `csv-pipeline-cd` (remote -> `git://git-wip/...`) and the WIP CI job
   with `RELEASE_LINE='0.0'` + `CD_JOB` pointed at it. `0.0.24`/`0.0.25` in Artifactory are such tests (0.0.25 is
   deliberately broken; `latest` never picks 0.0.x while 0.1.x exists).
+- The Lambda Java bootstrap adds `-XX:TieredStopAtLevel=1` + `-XX:AOTCache=/var/lang/app.aot` only when
+  `AWS_LAMBDA_INITIALIZATION_TYPE=on-demand` (AWS sets it, Floci does not: `envs/local` sets it now). An explicit
+  tiered flag in `JAVA_TOOL_OPTIONS` drops only the C1 default; `AWS_LAMBDA_JAVA_TOOL_OPTIONS` drops ALL defaults,
+  heap and GC included. Check real flags with the image's runtime emulator + `jcmd <pid> VM.flags`.
+- Our jars are loaded by the Lambda runtime's own class loader (runtime classpath = 4 AWS jars): no AOT cache or
+  AppCDS of our classes with the standard entrypoint.
+- Floci does not enforce the Lambda timeout (no "Task timed out"; lease + redelivery end it), and a JVM that runs
+  out of memory there can die without any log line: watch `docker stats` and the job record.
+- Measure worst cases with `ROW_STYLE=narrow scripts/large-file-local.sh 1024` (17.6 M rows), not only wide rows.
+- Smoke/queue checks: read up to 10 messages per receive and count in-flight ones too; leftover messages from
+  other runs otherwise hide yours or make counts drift.
 - Test pipeline changes before the user pushes: a throwaway multibranch job on a scratch clone served by a
   temporary `git daemon` container on `devnet`. On `main` it really publishes, so use another release line
   (`0.0`) or the user's next version gets taken.
@@ -143,7 +159,10 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   `JobMetrics` port -> PutMetricData (5 metrics, contract-tested on Floci); `operations-alarms` module (DLQ,
   Lambda errors, FilesFailed -> `ops-alerts`); smoke step 4 proves metric -> alarm -> notification; DLQ redrive
   procedure tested
-- [ ] Phases 9–10: see `README.md`
+- [x] Phase 9: hardening (ADR 0016): narrow 1 GB file (17.6 M rows) in ~40 s at 2048 MB after the duplicate-table
+  load-factor fix; poison messages to the DLQ in ~2 s (smoke step 5); full tiered JIT (95 s -> 40 s, +0.4 s cold
+  start, smoke step 6); base digest 2026-12-14 checked: same 30 HIGH, not bumped; `0.1.33` deployed by CD
+- [ ] Phase 10: see `README.md`
 
 Platform setup (done 2026-12-13):
 - Artifactory user `jenkins-deployer` + permission `ci-deploy` exist and were verified (deploy 201,

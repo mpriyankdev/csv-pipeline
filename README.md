@@ -53,5 +53,5 @@ See [docs/runbook.md](docs/runbook.md) for the step-by-step setup and [docs/adr]
 - [x] 6 — CI pipeline → Artifactory
 - [x] 7 — CD pipeline → ECR + tofu + smoke test (image scan, automatic rollback)
 - [x] 8 — Observability & reporting (JSON logs, job metrics, alarms)
-- [ ] 9 — Hardening (1 GB file, poison messages, cold start)
+- [x] 9 — Hardening (1 GB files, poison messages straight to the DLQ, JVM settings, base image check)
 - [ ] 10 — Handover docs
