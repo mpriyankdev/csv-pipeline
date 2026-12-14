@@ -18,3 +18,4 @@ They are immutable — if a decision changes, write a new ADR that supersedes th
 | [0011](0011-streaming-multipart-upload.md) | Streaming outputs with S3 multipart upload | Accepted |
 | [0012](0012-infrastructure-modules-and-security-baseline.md) | Infrastructure modules and security baseline (tofu tests) | Accepted |
 | [0013](0013-ci-pipeline.md) | CI pipeline: gates, versioning and publishing | Accepted |
+| [0014](0014-cd-pipeline.md) | CD pipeline: deploying releases, image gate and rollback | Accepted |

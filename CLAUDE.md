@@ -50,6 +50,12 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   via `-Drevision` (POM default `0.1.0-SNAPSHOT`); only `main` publishes, with `scripts/publish-artifact.sh`
   (one PUT, SHA-256 header, `git.sha`/`build.url` properties). Same commit -> "already published";
   different commit -> fail. Never delete releases.
+- CD (ADR 0014): job `csv-pipeline-cd` (`Jenkinsfile.cd`, param `VERSION`), started by CI after a *fresh*
+  publish only. `scripts/deploy-release.sh`: tooling from `main`, payload (Dockerfile, infra, smoke test) from
+  the release's `git.sha` via `git archive`; sha256 verified; new tofu variables only as `TF_VAR_*` (old
+  releases must stay deployable). Lambda tags `app.version`/`app.git-sha` say what runs. Trivy image gate
+  before push: fixable CRITICAL blocks, HIGH -> UNSTABLE, rollbacks report only. Smoke fail (exit 3) ->
+  automatic rollback to the previous *release* (never to a SNAPSHOT). No `dnf upgrade`: bump the base digest.
 - Source code is hosted on GitHub.
 
 ## Environment gotchas (learned the hard way)
@@ -90,6 +96,14 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   examples unless `trivy-secret.yaml` is used; inline ignore expiry is `#trivy:ignore:ID:exp:YYYY-MM-DD`
   (the `[exp:...]` form never expires).
 - Builds are not byte-reproducible (jar timestamps): compare commits, not hashes, across rebuilds.
+- A job newly added to `jenkins.yaml` can be missing after the first restart (Job DSL races the job loader):
+  reload JCasC once. Query jobs only after "fully up and running" plus a few seconds.
+- In Jenkins, `docker push/login` use `localhost:4566` (host daemon via the socket), `aws`/`tofu` use `floci:4566`.
+- The AWS CLI prints `None` for a missing tag/value: normalise it before using it.
+- A broken deployment burns SQS retries of in-flight messages; after rollback tests, check `file-events-dlq`.
+- Test CD changes with a temporary copy of `csv-pipeline-cd` (remote -> `git://git-wip/...`) and the WIP CI job
+  with `RELEASE_LINE='0.0'` + `CD_JOB` pointed at it. `0.0.24`/`0.0.25` in Artifactory are such tests (0.0.25 is
+  deliberately broken; `latest` never picks 0.0.x while 0.1.x exists).
 - Test pipeline changes before the user pushes: a throwaway multibranch job on a scratch clone served by a
   temporary `git daemon` container on `devnet`. On `main` it really publishes, so use another release line
   (`0.0`) or the user's next version gets taken.
@@ -106,7 +120,9 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
   17 `tofu test` runs (ADR 0012), `envs/aws`, destroy + rebuild from scratch verified
 - [x] Phase 6: CI (ADR 0013): job as code, Maven via Artifactory, parallel gates (ITs in Jenkins, tofu checks,
   Trivy), each gate mutation-checked; `main` published `0.1.21` from GitHub end to end (build #3)
-- [ ] Phase 7: CD pipeline -> ECR + tofu + smoke test
+- [x] Phase 7: CD (ADR 0014): push -> CI `0.1.24` -> CD deploy + smoke without clicks; refusals, image gate
+  and automatic rollback each proven by breaking them; real CD of `0.1.25` UNSTABLE (30 fixable HIGH in the
+  AWS base image, none in our jars) until the base digest is bumped
 - [ ] Phases 8–10: see `README.md`
 
 Platform setup (done 2026-12-13):

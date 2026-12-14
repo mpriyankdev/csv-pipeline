@@ -259,6 +259,53 @@ overwritten. Fix it in one of two ways:
 
 Never delete releases to make the build pass: CD and environments may already use them.
 
+## Phase 7 — CD pipeline (Artifactory → ECR → Floci)
+Design and reasons: ADR 0014. Job `csv-pipeline-cd` (http://localhost:8080/job/csv-pipeline-cd/).
+
+**Normal flow, no clicks.** A push to `main` → CI publishes `0.1.<n>` → CI starts CD → CD deploys it and runs
+the smoke test. A CI rebuild of an already-published commit does not redeploy ("Not deploying: … already-published").
+
+**Deploy a specific release** (also: roll back by hand). Jenkins → `csv-pipeline-cd` → *Build with Parameters*
+→ `VERSION` = `0.1.24` (or `latest`). The same from a laptop, with the platform env loaded:
+```bash
+set -a; . platform/.env; set +a                      # ARTIFACTORY_USER / ARTIFACTORY_PASSWORD
+ARTIFACTORY_URL=http://localhost:8081/artifactory scripts/deploy-release.sh 0.1.24
+```
+Without Trivy on the laptop the image scan is skipped with a warning (`IMAGE_SCAN=required` makes that an error).
+
+**What is running?**
+```bash
+ARN=$(aws lambda get-function --function-name csv-converter --query Configuration.FunctionArn --output text | tr -d '\r')
+aws lambda list-tags --resource "$ARN"               # app.version, app.git-sha
+aws lambda get-function --function-name csv-converter --query Code.ImageUri --output text
+```
+`0.1.0-SNAPSHOT` = a laptop build (`deploy-local.sh`); `unknown`/missing = deployed before Phase 7. The CD build
+description says the same: `0.1.25 (was 0.1.24) @ bd102f9308b0`.
+
+**Reading a CD result**
+| Result | Meaning | Action |
+|---|---|---|
+| green | deployed, smoke test passed, image clean | none |
+| yellow (UNSTABLE) | deployed and working; image has fixable HIGH CVEs | bump the base image (below) when AWS has patched it |
+| red, "Nothing was changed" | refused (snapshot, unknown version, checksum mismatch, no `git.sha`) or image blocked (fixable CRITICAL) | read the ERROR line; the old release still runs |
+| red, "rolled back to X" | the new release failed its smoke test; X was redeployed and passed | fix the release; X is running |
+| red, "NO rollback" | smoke failed and the previous version was not a release (SNAPSHOT, none) | **broken release is running**: deploy a known-good version by hand now |
+| red, "rollback to X FAILED" | both broken | deploy another known-good version; check the DLQ |
+
+The image scan report is archived on each build (`deploy.properties.image-scan.json`, `rollback.properties.image-scan.json`).
+
+**After a failed deployment, check the queues.** A broken deployment uses up the retries of every message in
+flight (3 receives, then the DLQ). Files usually succeed on the restored release a few minutes later
+(visibility timeout); anything in `file-events-dlq` needs the DLQ redrive procedure (Phase 4 section).
+
+**Bump the base image** (clears the yellow builds once AWS publishes patched packages):
+```bash
+docker pull public.ecr.aws/lambda/java:25
+docker image inspect public.ecr.aws/lambda/java:25 --format '{{index .RepoDigests 0}}'
+trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL public.ecr.aws/lambda/java:25
+```
+If the new digest has fewer findings, put it in the `FROM` line of `app/Dockerfile` and push: CI → CD deploys it.
+
 ## Floci ECR — pushing an image by hand
 Floci runs with `FLOCI_SERVICES_ECR_URI_STYLE=path`, so one address works for push, pull and the Lambda `ImageUri`:
 ```bash
@@ -281,6 +328,12 @@ The Windows `aws.exe` prints **CRLF** line endings. In Git Bash loops over `--ou
 (`... | tr -d '\r' | while read ...`), or IDs arrive with a hidden `\r` and are rejected ("Invalid version id").
 
 ## Troubleshooting
+**A job just added to `jenkins/casc/jenkins.yaml` is missing after `docker compose up -d --build jenkins`**,
+although the log says `createOrUpdateConfig for <job>` and `/var/jenkins_home/jobs/<job>/config.xml` exists.
+Job DSL writes the new job while Jenkins is still loading its job list, which was read earlier. Reload the
+configuration once (Manage Jenkins → Configuration as Code → *Reload existing configuration*) or restart
+Jenkins again; from then on it loads normally.
+
 **Artifactory never comes up; its log shows `password authentication failed for user "artifactory"`.**
 `ARTIFACTORY_DB_PASSWORD` in `.env` was changed after the `artifactory-db-data` volume was created.
 Postgres applies `POSTGRES_PASSWORD` only when it first creates its data directory, so the old
