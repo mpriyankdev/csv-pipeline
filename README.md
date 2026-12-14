@@ -6,24 +6,37 @@ running on a local AWS emulator (**Floci**), provisioned with **OpenTofu**, buil
 **Jenkins** with artifacts in **JFrog Artifactory**.
 
 ```
-S3 incoming/*.csv ─► SQS ─► Lambda (container, Java 25, Spring Cloud Function)
-                              ├─► S3 processed/*.psv          (valid rows, '|' separated)
-                              ├─► S3 rejected/*.rejected.csv  (invalid rows + reasons)
-                              ├─► DynamoDB file-jobs          (status, counts, timings)
-                              └─► SNS file-processing-results (one event per file)
+S3 incoming/*.csv ─► SQS file-events ─► Lambda csv-converter (container, Java 25, Spring Cloud Function)
+                         │                 ├─► S3 processed/*.psv            (valid rows, '|' separated)
+                         │ 3 failures      ├─► S3 rejected/*.rejected.csv    (invalid rows + reasons)
+                         ▼                 ├─► S3 archive/ or failed/        (the source file afterwards)
+                    file-events-dlq ◄──────┤   (unreadable messages at once)
+                                           ├─► DynamoDB file-jobs            (status, counts, timings)
+                                           ├─► SNS file-processing-results   (one event per file)
+                                           └─► CloudWatch logs + metrics ─► alarms ─► SNS ops-alerts
 ```
+
+## Start here
+1. [docs/architecture.md](docs/architecture.md) — the system on one page, with diagrams
+2. [docs/requirements.md](docs/requirements.md) — what it must do; [docs/traceability.md](docs/traceability.md) — what proves it
+3. [docs/handover.md](docs/handover.md) — making a change, going to real AWS, known limitations, backlog
+4. [docs/adr](docs/adr) — why each decision was made (16 ADRs)
+5. [docs/runbook.md](docs/runbook.md) — setting up, operating and troubleshooting
 
 | Folder | What |
 |---|---|
-| `app/` | Maven project — the Lambda |
-| `infra/` | OpenTofu: `bootstrap/`, `modules/`, `envs/{local,aws}` |
-| `jenkins/` | Jenkins image, JCasC config, `Jenkinsfile.ci`, `Jenkinsfile.cd` |
+| `app/` | Maven project — the Lambda, its tests and its `Dockerfile` |
+| `infra/` | OpenTofu: `bootstrap/` (state bucket, ECR), `modules/` (5), `envs/local` (Floci), `envs/aws` (validated, never applied) |
+| `jenkins/` | Jenkins image, plugins and JCasC configuration (jobs as code) |
+| `Jenkinsfile`, `Jenkinsfile.cd` | CI and CD pipelines |
 | `platform/` | docker compose for Floci + Artifactory + Jenkins |
-| `docs/` | requirements, ADRs, runbook |
+| `scripts/` | developer loop: `deploy-local.sh`, `smoke-local.sh`, `large-file-local.sh`; used by CI/CD and runnable locally: `check-infra.sh`, `security-scan.sh`, `publish-artifact.sh`, `deploy-release.sh` |
+| `docs/` | architecture, requirements, traceability, handover, ADRs, runbook |
 | `spikes/` | risk-retiring experiments |
-| `scripts/` | `deploy-local.sh`, `smoke-local.sh` |
 
 ## Quick start
+Prerequisites (versions in the [runbook](docs/runbook.md#prerequisites-developer-laptop)): Docker with at least
+8 GB RAM, JDK 25, OpenTofu 1.13, AWS CLI v2, git. Then:
 ```bash
 cd platform
 cp .env.example .env        # set passwords
@@ -54,4 +67,4 @@ See [docs/runbook.md](docs/runbook.md) for the step-by-step setup and [docs/adr]
 - [x] 7 — CD pipeline → ECR + tofu + smoke test (image scan, automatic rollback)
 - [x] 8 — Observability & reporting (JSON logs, job metrics, alarms)
 - [x] 9 — Hardening (1 GB files, poison messages straight to the DLQ, JVM settings, base image check)
-- [ ] 10 — Handover docs
+- [x] 10 — Handover docs (architecture, traceability, handover; verified from a fresh clone)

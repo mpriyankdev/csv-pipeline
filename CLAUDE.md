@@ -17,7 +17,8 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - Update the phase checklist in `README.md` and the **Status** section below at the end of each phase.
 
 ## Start of every session
-1. Read `README.md`, `docs/requirements.md`, `docs/adr/*`, `docs/runbook.md`, `spikes/README.md`, `git log`.
+1. Read `README.md`, `docs/architecture.md`, `docs/handover.md`, `docs/requirements.md`, `docs/adr/*`, `docs/runbook.md`,
+   `spikes/README.md`, `git log`.
 2. Start the platform if it isn't running: `cd platform && docker compose up -d`, then check health
    (commands are in the runbook; Artifactory takes ~90 s).
 
@@ -162,7 +163,9 @@ built by **Jenkins** (separate CI and CD pipelines) and stores artifacts in **JF
 - [x] Phase 9: hardening (ADR 0016): narrow 1 GB file (17.6 M rows) in ~40 s at 2048 MB after the duplicate-table
   load-factor fix; poison messages to the DLQ in ~2 s (smoke step 5); full tiered JIT (95 s -> 40 s, +0.4 s cold
   start, smoke step 6); base digest 2026-12-14 checked: same 30 HIGH, not bumped; `0.1.33` deployed by CD
-- [ ] Phase 10: see `README.md`
+- [x] Phase 10: handover docs: `docs/architecture.md` (diagrams), `docs/traceability.md` (FR/NFR -> code -> proof, gaps
+  listed), `docs/handover.md` (change loop, real-AWS checklist, limitations, backlog); README "Start here"; every
+  cited path, class, test and tofu run checked against tracked files; fresh GitHub clone builds and passes all checks
 
 Platform setup (done 2026-12-13):
 - Artifactory user `jenkins-deployer` + permission `ci-deploy` exist and were verified (deploy 201,
