@@ -107,11 +107,16 @@ module "converter_lambda" {
     "app.git-sha" = var.app_git_sha
   }
 
-  # Floci only: point the SDK at the emulator from inside the Lambda container.
-  extra_environment = var.lambda_aws_endpoint == null ? {} : {
-    AWS_ENDPOINT_URL = var.lambda_aws_endpoint
-    S3_PATH_STYLE    = "true"
-  }
+  # Floci only. AWS_LAMBDA_INITIALIZATION_TYPE: real Lambda sets it ("on-demand"), Floci does not, and the
+  # runtime's bootstrap adds two JVM defaults only then (its AOT cache, C1-only JIT). Without it, local runs measure
+  # a JVM that AWS never runs (Phase 9, ADR 0016). The endpoint and path style point the SDK at the emulator.
+  extra_environment = merge(
+    { AWS_LAMBDA_INITIALIZATION_TYPE = "on-demand" },
+    var.lambda_aws_endpoint == null ? {} : {
+      AWS_ENDPOINT_URL = var.lambda_aws_endpoint
+      S3_PATH_STYLE    = "true"
+    }
+  )
 }
 
 module "operations_alarms" {

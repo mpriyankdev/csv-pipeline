@@ -17,6 +17,12 @@ RUN cd "${LAMBDA_TASK_ROOT}" && jar xf /tmp/app.zip && rm /tmp/app.zip
 # FunctionInvoker looks for the Spring Boot class to start here (a thin jar has no Start-Class manifest entry).
 ENV MAIN_CLASS=com.acmebank.csvconverter.CsvConverterApplication
 
+# Full tiered JIT (C1 + C2), not the platform's C1-only default (ADR 0016). On AWS the runtime's bootstrap adds
+# -XX:TieredStopAtLevel=1 for on-demand functions: ~0.5 s faster cold starts, but 2.6x slower on a 1 GB file
+# (95 s instead of 37 s). An explicit tiered flag makes the bootstrap leave out only that default; heap (85 %),
+# serial GC and its AOT cache stay. Not AWS_LAMBDA_JAVA_TOOL_OPTIONS: that would drop all defaults, heap included.
+ENV JAVA_TOOL_OPTIONS="-XX:+TieredCompilation"
+
 # Traceability (NFR6): which build produced this image.
 LABEL org.opencontainers.image.title="csv-converter" \
       org.opencontainers.image.version="${VERSION}" \

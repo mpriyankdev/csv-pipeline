@@ -7,6 +7,7 @@
 #   4. that failed file fires the files-failed alarm, and its ALARM notification reaches the ops-alerts queue
 #      (metric -> alarm -> SNS -> subscriber; Phase 8, ADR 0015)
 #   5. a message that is not an S3 notification lands in the DLQ within seconds, with its reason (ADR 0016)
+#   6. the function's JVM logged full tiered JIT (level 4), not the C1-only Lambda default (ADR 0016)
 #   and the DLQ is unchanged afterwards. Only the AWS CLI and coreutils are used (it runs in Jenkins too, Phase 7).
 # Exit code 0 = pass.
 set -euo pipefail
@@ -24,7 +25,7 @@ local_url() { echo "$AWS_ENDPOINT_URL/${1#*://*/}"; } # queue URLs use Floci's i
 IN="$(out inbound_bucket)"; OUT="$(out outbound_bucket)"; TABLE="$(out jobs_table)"
 EVENTS="$(local_url "$(out file_events_queue_url)")"; DLQ="$(local_url "$(out file_events_dlq_url)")"
 AUDIT="$(local_url "$(out results_audit_queue_url)")"
-OPS="$(local_url "$(out ops_alerts_queue_url)")"; FAILED_ALARM="$(out function_name)-files-failed"
+FUNCTION="$(out function_name)"; OPS="$(local_url "$(out ops_alerts_queue_url)")"; FAILED_ALARM="$FUNCTION-files-failed"
 ALARM_TIMEOUT="${ALARM_TIMEOUT:-180}" # seconds; Floci evaluates alarms about once a minute
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%S)" # alarm notifications older than this belong to earlier runs
 
@@ -186,6 +187,16 @@ until [ -n "$reason" ]; do
            | tr -d '\r' | grep -v '^None$' || true)
 done
 ok "in the DLQ after $(( $(date +%s) - start ))s, reason: ${reason:0:60}"
+
+echo "--- 6. the JVM runs with full tiered JIT, not the Lambda C1-only default (ADR 0016)"
+# The newest log stream is the container that served this run; its first lines include the settings line.
+STREAM="$(MSYS_NO_PATHCONV=1 aws logs describe-log-streams --log-group-name "/aws/lambda/$FUNCTION" \
+  --order-by LastEventTime --descending --max-items 1 --query 'logStreams[0].logStreamName' --output text | tr -d '\r' | head -1)"
+JVM="$(MSYS_NO_PATHCONV=1 aws logs get-log-events --log-group-name "/aws/lambda/$FUNCTION" --log-stream-name "$STREAM" \
+  --start-from-head --limit 200 --query 'events[].message' --output text | tr -d '\r' | grep -o 'JVM settings: [^"]*' | head -1 || true)"
+[ -n "$JVM" ] || fail "no 'JVM settings' line in log stream $STREAM"
+grep -q 'JIT stops at level 4,' <<<"$JVM" || fail "unexpected JIT: $JVM"
+ok "$JVM"
 
 DLQ_AFTER="$(dlq_count)"
 [ "$DLQ_AFTER" = "$DLQ_BEFORE" ] || fail "DLQ changed from $DLQ_BEFORE to $DLQ_AFTER messages"

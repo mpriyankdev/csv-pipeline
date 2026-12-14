@@ -38,6 +38,11 @@ run "local_specifics" {
   }
 
   assert {
+    condition     = module.converter_lambda.environment["AWS_LAMBDA_INITIALIZATION_TYPE"] == "on-demand"
+    error_message = "Floci must start the JVM the way AWS does (init type on-demand), or local measurements mislead."
+  }
+
+  assert {
     condition     = !module.job_reporting.deletion_protection
     error_message = "Local is throwaway: the job table must be destroyable."
   }
