@@ -29,6 +29,7 @@ S3 incoming/*.csv ─► SQS file-events ─► Lambda csv-converter (container,
 | `infra/` | OpenTofu: `bootstrap/` (state bucket, ECR), `modules/` (5), `envs/local` (Floci), `envs/aws` (validated, never applied) |
 | `jenkins/` | Jenkins image, plugins and JCasC configuration (jobs as code) |
 | `Jenkinsfile`, `Jenkinsfile.cd` | CI and CD pipelines |
+| `pom.xml` | IDE entry point only: aggregates `app/` so IntelliJ / VS Code / Eclipse open the repo as a Maven project; builds run in `app/` |
 | `platform/` | docker compose for Floci + Artifactory + Jenkins |
 | `scripts/` | developer loop: `deploy-local.sh`, `smoke-local.sh`, `large-file-local.sh`; used by CI/CD and runnable locally: `check-infra.sh`, `security-scan.sh`, `publish-artifact.sh`, `deploy-release.sh` |
 | `docs/` | architecture, requirements, traceability, handover, ADRs, runbook |

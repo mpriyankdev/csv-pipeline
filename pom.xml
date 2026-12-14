@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  IDE entry point only: lets IntelliJ, VS Code or Eclipse recognise the repository as a Maven/Java project when
+  it is opened at the root. It aggregates the one real project, app/ (the Lambda), and adds nothing else.
+  Builds, CI, CD and the scripts run Maven inside app/ (with app/mvnw) and never use this file; it is never
+  published.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.acmebank</groupId>
+  <artifactId>csv-pipeline</artifactId>
+  <version>0</version>
+  <packaging>pom</packaging>
+  <name>csv-pipeline (IDE aggregator)</name>
+
+  <modules>
+    <module>app</module>
+  </modules>
+</project>
